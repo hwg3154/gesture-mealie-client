@@ -123,7 +123,7 @@ Palette:
 - Dark, when the OS asks: text `#f4f1ea` on `#14161a`, same accent.
 - Keyboard focus is a 3px `#1d4ed8` outline.
 
-The camera thumbnail sits at the bottom left, about 200px wide, mirrored, with the landmark dots drawn on the thumbnail only. Its border is gray when idle, amber while a hold is charging, green while listening. Next to it: a one-word state (`Idle`, `Listening`, `Paused`), the recognized category and score, and a progress ring for holds. A polite live region announces committed actions ("Step 3 marked done", "Checked garlic"). The ingredient toast is the visible form of that announcement, with Undo. The video element is `aria-hidden`.
+The camera thumbnail sits along the bottom, mirrored, with the landmark dots drawn on the thumbnail only. On the cook view it is about 114px wide so the step text keeps eight lines on a 768px-tall window. Its border is gray when idle, amber while a hold is charging, green while listening. Next to it: a one-word state (`Idle`, `Listening`, `Paused`), the recognized category and score, and a progress ring for holds. A polite live region announces committed actions ("Step 3 marked done", "Checked garlic"). The ingredient toast is the visible form of that announcement, with Undo. The video element is `aria-hidden`.
 
 ## Mealie API
 
@@ -281,10 +281,12 @@ L versus a bare point: a point has the index up and the thumb curled. Mark-done 
 
 Thumb angle, measured from the raw image's +x axis (camera-right), with up at 90°:
 
-- Horizontal, next or previous: within 25° of 0° (camera-right) or of 180° (camera-left).
+- Horizontal, next or previous: within `THUMB_HORIZONTAL_DEG` (52) of 0° (camera-right) or of 180° (camera-left). That constant is the only change from the original 25° band. Harrison decides whether 52° stays.
 - Thumbs up: within 25° of straight up, so 65° to 115°.
-- The bands between, 25° to 65° and 115° to 155°, are empty. A diagonal thumb is no command.
+- The bands between, 52° to 65° and 115° to 128°, are empty. A diagonal thumb is no command. Thumbs-up and next/previous never match the same frame.
 - A thumb pointing down is no command.
+
+Measured on `fixtures/test/gestures_sample_00a4.mp4` (landmark 2 → 4): next is about 136–144° and previous about 44–49°. `THUMB_HORIZONTAL_DEG` is 52 so those holds match, and that band does not overlap thumbs-up (within 25° of vertical). Harrison can accept or reject 52°. The same clip's L thumb is about 103–109°, so it is not inside that horizontal band. Mark-done still requires the thumb out to either side of the upright index (at least 32° between them) or inside the 52° horizontal band, and not pointing down. A thumb that simply points up with the index is not an L. A finger is extended from the tip-to-MCP ratio alone. The wrist-distance test marks straight sideways fingers as curled on this file. Two-finger poses in the clip keep the thumb out, so scroll does not also require a curled thumb. Ring and pinky still have to be curled. An open palm also has to point those fingers up, so the flat hand under the chin does not arm.
 
 Scroll up versus open palm: scroll up needs the ring and pinky curled and the index and middle up. An open palm needs the ring and pinky extended as well. Three fingers, or a wide hand that is not clearly one or the other, is no class.
 
@@ -293,6 +295,8 @@ Scroll up versus open palm: scroll up needs the ring and pinky curled and the in
 He holds an **open palm** for 700ms to arm. The hand entering the frame is not the cue. The five action poses, thumbs up, and the closed fist do nothing until the session is armed.
 
 Armed lasts until he holds the open palm for another 700ms, or until no hand has been in view for 12 seconds. An action pose does not disarm. Losing the hand in the middle of a hold cancels that hold. The 12-second clock starts only when the hand is gone.
+
+The 700ms is wall-clock from the pose onset, not the gap between the first and last matching sample. At 7–12 fps a sample can land one interval after the pose started, and the pose can continue for one interval after the last hit. The clock credits that one interval at the start. If the pose breaks before a sample has crossed 700ms, it still completes when the last hit plus one interval reaches 700ms. A single missed sample, plus about 100ms of flicker, does not reset the hold. A fast open palm or thumbs-up (wrist or fingertip still moving) does not count toward a hold, so a transition flash does not arm or check an ingredient. Scroll repeats stay on the sample clock: the first repeat is 400ms after the sample that completed the 700ms, so a hold of about a second still moves the pane once.
 
 On screen:
 
@@ -314,8 +318,8 @@ These two were not in the sample clip. He has approved the shapes.
 ### Pipeline
 
 1. `getUserMedia` with `audio: false`, ideal 640×480, `facingMode: "user"`. The end-to-end test uses the fixture video as the frame source instead. See [Testing](#testing).
-2. On `requestVideoFrameCallback`, run `detectForVideo(video, timestampMs)` when at least 80ms have passed (~12 fps).
-3. If inference took over 50ms, back off to 125ms until a few fast frames return.
+2. On `requestVideoFrameCallback`, run `detectForVideo` on each delivered frame so the tracker follows the hand. The hold decision still steps only when media time has advanced by the analysis interval.
+3. The analysis interval starts at 80ms (~12 fps). If inference took over 50ms, back the decision interval off to 125ms until a few fast frames return.
 4. Gesture zone. Distance and size stay as measured on the clip, whether the camera is the lid or a webcam on the monitor: about 1.5–2 ft, face in frame, right hand about an eighth of the frame. The mount only changes where that hand enters. The sample was the lid, with the hand on camera-left over his chest. A monitor camera may see it enter from another edge. The classifier does not key off that edge. Palm size is wrist (landmark 0) to middle-finger MCP (landmark 9), normalized. On this recording that length should land around 0.08–0.14. Ignore a hand under 0.06. Do not reject a wrist for being high in the frame. `numHands` is 2. If two hands come back, keep the larger one when its palm is at least 1.8× the other. Otherwise drop the frame. Two real hands are not a command. v1 then requires the kept hand's handedness to be Right.
 5. Run the geometric classifier. Update the thumbnail label at most 8 times a second. Dispatch a cook action only when the hold rules above say so.
 
@@ -358,8 +362,8 @@ The image build copies `node_modules/@mediapipe/tasks-vision/wasm` to `/mediapip
 | Arm or disarm | Open palm: index, middle, ring, and pinky extended | Held 700ms. Arms from idle. Disarms if already listening. Not scroll up. |
 | Scroll up | Index and middle up, ring and pinky curled | Armed. Held 700ms, then one increment every 400ms. Scrolls the step body if it overflows, otherwise the ingredient list. Stops at the end. |
 | Scroll down | Index and middle horizontal, camera-right | Armed. Same hold and repeat as scroll up. |
-| Next step | Fist, thumb within 25° of camera-left | Armed. Held 700ms, once. Does not wrap. |
-| Previous step | Fist, thumb within 25° of camera-right | Armed. Held 700ms, once. Does not wrap. |
+| Next step | Fist, thumb within 52° of camera-left | Armed. Held 700ms, once. Does not wrap. `THUMB_HORIZONTAL_DEG` is 52 pending Harrison's decision. |
+| Previous step | Fist, thumb within 52° of camera-right | Armed. Held 700ms, once. Does not wrap. Same 52° constant. |
 | Mark this step done | L: index up, thumb horizontal, other fingers curled | Armed. Held 700ms, once. No-op if already done. On the fixture the thumb is camera-left. |
 | Check next ingredient | Thumbs up: thumb within 25° of straight up, other fingers curled | Armed. Held 700ms, once. Toast with Undo. |
 | Pause camera | Closed fist, thumb tucked | Armed. Held 1s. Stops the track. |

@@ -1,0 +1,8 @@
+node_modules
+dist
+public/mediapipe
+playwright-report
+test-results
+blob-report
+*.y4m
+.DS_Store

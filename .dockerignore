@@ -1,0 +1,7 @@
+node_modules
+dist
+public/mediapipe
+playwright-report
+test-results
+.git
+*.y4m
