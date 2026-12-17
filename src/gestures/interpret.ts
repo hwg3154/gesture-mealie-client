@@ -6,13 +6,18 @@ export const MIN_PALM = 0.06;
 export const PALM_RATIO = 1.8;
 // Ratio-only extension. The wrist-distance test marks straight sideways fingers as
 // curled on this clip, which turned the move into the V into a false scroll.
-export const EXTENDED_RATIO = 1.4;
+export const EXTENDED_RATIO = 1.35;
 export const CURLED_RATIO = 1.2;
 export const APART_DEG = 8;
 export const THUMB_BAND_DEG = 25;
 // The design's 25° horizontal band misses this clip: next sits at 136–144°
 // and previous at 44–49°. 52° still leaves a gap before the thumbs-up band.
 export const THUMB_HORIZONTAL_DEG = 52;
+// Image-horizontal 52° does not describe this clip's L: landmark 2→4 sits near 103–109°.
+// The thumb still has to leave the upright index, to either side, or lie in the horizontal band.
+export const L_THUMB_SEPARATION_DEG = 32;
+export const MAX_WRIST_SPEED = 0.25;
+export const MAX_TIP_SPEED = 1;
 
 export type Landmark = { x: number; y: number; z: number };
 
@@ -223,11 +228,15 @@ export function classifyLandmarks(lm: Landmark[]): Interpretation {
   });
 
   const fan = angleBetween(indexDir, pinkyDir);
+  // Fingers have to point up. The clip's flat hand under the chin extends every finger
+  // horizontally; that must not arm or disarm.
   if (
     fingers.index.extended &&
     fingers.middle.extended &&
     fingers.ring.extended &&
     fingers.pinky.extended &&
+    pointsUp(indexDir) &&
+    pointsUp(middleDir) &&
     fan >= 18
   ) {
     return done("open-palm", [
@@ -278,9 +287,12 @@ export function classifyLandmarks(lm: Landmark[]): Interpretation {
     fingers.ring.curled &&
     fingers.pinky.curled &&
     fingers.thumb.extended;
-  // On this clip the L thumb (landmark 2 → 4) is about 105°, not horizontal.
-  // An extended thumb still separates it from a bare point.
-  if (lShape && pointsUp(indexDir) && thumbAngleDeg != null && angleDelta(thumbAngleDeg, -90) > 50) {
+  const thumbSep = angleBetween(thumbDir, indexDir);
+  const thumbSides =
+    thumbAngleDeg != null &&
+    (horizontalBand(thumbAngleDeg) != null || thumbSep >= L_THUMB_SEPARATION_DEG);
+  const thumbNotDown = thumbAngleDeg != null && angleDelta(thumbAngleDeg, -90) > 50;
+  if (lShape && pointsUp(indexDir) && thumbSides && thumbNotDown) {
     return done("mark-done", [
       fingers.index.confidence,
       fingers.middle.confidence,
@@ -317,7 +329,7 @@ export function classifyLandmarks(lm: Landmark[]): Interpretation {
       const target = band === "left" ? 180 : 0;
       return done(band === "left" ? "next" : "previous", [
         ...fingerConf,
-        clamp01((THUMB_BAND_DEG - angleDelta(thumbAngleDeg, target)) / THUMB_BAND_DEG),
+        clamp01((THUMB_HORIZONTAL_DEG - angleDelta(thumbAngleDeg, target)) / THUMB_HORIZONTAL_DEG),
       ]);
     }
   }
@@ -357,4 +369,16 @@ export function readFrame(hands: RawHand[]): FrameRead {
     landmarks: chosen.landmarks,
     handScore: chosen.score,
   };
+}
+
+/** A fast hand does not count toward a hold. The label becomes none; the landmarks stay. */
+export function calmFrame(previous: Landmark[] | null, read: FrameRead, dtMs: number): FrameRead {
+  if (read.kind !== "pose" || !previous || dtMs <= 0 || dtMs > 400) return read;
+  const dt = dtMs / 1000;
+  const wrist = dist2(previous[0], read.landmarks[0]) / dt;
+  let tip = 0;
+  for (const index of [4, 8, 12, 16, 20]) tip = Math.max(tip, dist2(previous[index], read.landmarks[index]) / dt);
+  if (read.pose.gesture !== "open-palm" && read.pose.gesture !== "thumbs-up") return read;
+  if (wrist <= MAX_WRIST_SPEED && tip <= MAX_TIP_SPEED) return read;
+  return { ...read, pose: { ...read.pose, gesture: "none", confidence: 0 } };
 }

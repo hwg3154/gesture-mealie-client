@@ -19,6 +19,7 @@ interface Window {
     duration: number;
     frames: unknown[];
   };
+  __gestureEvents?: Array<{ tMs: number; type: string; direction?: string }>;
   __cook?: {
     checkNext: () => void;
     markDone: () => void;

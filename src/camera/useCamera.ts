@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type RefObject } from "react";
-import { GESTURE_LABELS, readFrame, type FrameRead, type GestureName } from "../gestures/interpret";
+import { calmFrame, GESTURE_LABELS, readFrame, type FrameRead, type GestureName, type Landmark } from "../gestures/interpret";
 import { initialSession, stepSession, type SessionEvent, type SessionState } from "../gestures/session";
 import { isMockMode } from "../api";
 import { handsFromResult, loadHandLandmarker } from "./landmarker";
@@ -111,16 +111,23 @@ export function useCamera(
         stream.getTracks().forEach((track) => track.stop());
         return;
       }
-      if (isMockMode()) window.__gestureTrace = [];
-      setSnap({ ...INITIAL, phase: "live" });
+      const prearmed = isMockMode() && new URLSearchParams(window.location.search).get("arm") === "1";
+      sessionRef.current = prearmed ? { ...initialSession(), armed: true, mode: "listening" } : initialSession();
+      if (isMockMode()) {
+        window.__gestureTrace = [];
+        window.__gestureEvents = [];
+      }
+      setSnap({ ...INITIAL, phase: "live", armed: prearmed });
 
       let interval = 80;
       let fast = 0;
-      let lastInfer = 0;
       let lastUi = 0;
       let modelClock = performance.now();
       let lastRead: FrameRead = { kind: "absent" };
       let lastHold = 0;
+      let prevLandmarks: Landmark[] | null = null;
+      let prevMediaMs: number | null = null;
+      let lastDecisionMedia = -1;
 
       const draw = (landmarks: { x: number; y: number }[] | null) => {
         const canvas = canvasRef.current;
@@ -145,8 +152,9 @@ export function useCamera(
           if (my !== generation.current) return;
           const mediaMs = metadata.mediaTime * 1000;
           const now = performance.now();
-          if (now - lastInfer >= interval && video.readyState >= 2) {
-            lastInfer = now;
+          // Track on every delivered frame so the landmarker follows the hand between
+          // decisions. The hold clock still steps on the 80/125ms budget below.
+          if (video.readyState >= 2) {
             modelClock = Math.max(modelClock + 1, now);
             const started = performance.now();
             try {
@@ -156,14 +164,34 @@ export function useCamera(
                 interval = 125;
                 fast = 0;
               } else if (++fast >= 3) interval = 80;
-              const read = readFrame(handsFromResult(result));
+              const raw = readFrame(handsFromResult(result));
+              const decide = lastDecisionMedia < 0 || mediaMs - lastDecisionMedia >= interval;
+              if (!decide) {
+                draw(raw.kind === "pose" ? raw.landmarks : null);
+                tick();
+                return;
+              }
+              const gap = mediaMs - lastDecisionMedia;
+              const sampleMs = lastDecisionMedia < 0 ? interval : Math.min(Math.max(gap, interval), interval * 2);
+              lastDecisionMedia = mediaMs;
+              const read = calmFrame(prevLandmarks, raw, prevMediaMs == null ? 0 : mediaMs - prevMediaMs);
+              if (raw.kind === "pose") prevLandmarks = raw.landmarks;
+              prevMediaMs = mediaMs;
               lastRead = read;
-              const stepped = stepSession(sessionRef.current, { tMs: mediaMs, read });
+              const stepped = stepSession(sessionRef.current, { tMs: mediaMs, read, sampleMs });
               sessionRef.current = stepped.state;
               lastHold = stepped.holdProgress;
               let paused = false;
               for (const event of stepped.events) {
                 if (event.type === "pause") paused = true;
+                if (isMockMode()) {
+                  window.__gestureEvents = window.__gestureEvents ?? [];
+                  window.__gestureEvents.push({
+                    tMs: mediaMs,
+                    type: event.type,
+                    direction: event.type === "scroll" ? event.direction : undefined,
+                  });
+                }
                 onEventRef.current(event);
               }
               if (paused) {

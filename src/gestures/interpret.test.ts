@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { palmSizeOf, readFrame } from "./interpret";
+import { angleDelta, horizontalBand, palmSizeOf, readFrame, THUMB_BAND_DEG, THUMB_HORIZONTAL_DEG } from "./interpret";
 import {
   closedFist,
+  makeHand,
   markDone,
   nextStep,
   openPalm,
@@ -20,6 +21,33 @@ function gestureOf(hand: ReturnType<typeof openPalm>) {
 }
 
 describe("geometric classifier", () => {
+  it("does not call a near-vertical thumb plus an upright index an L", () => {
+    const hand = makeHand({
+      facing: "palm",
+      fingers: {
+        thumb: { extended: true, dir: [0, -1] },
+        index: { extended: true, dir: [0, -1] },
+        middle: { extended: false },
+        ring: { extended: false },
+        pinky: { extended: false },
+      },
+    });
+    expect(gestureOf(hand).gesture).not.toBe("mark-done");
+  });
+
+  it("keeps thumbs-up out of the horizontal next and previous bands", () => {
+    for (let angle = -179; angle <= 180; angle += 1) {
+      const up = angleDelta(angle, 90) <= THUMB_BAND_DEG;
+      const side = horizontalBand(angle);
+      expect(up && side != null).toBe(false);
+    }
+    expect(THUMB_HORIZONTAL_DEG).toBe(52);
+    expect(horizontalBand(52)).toBe("right");
+    expect(horizontalBand(53)).toBeNull();
+    expect(horizontalBand(128)).toBe("left");
+    expect(horizontalBand(127)).toBeNull();
+  });
+
   it("reads an L as mark-done, palm toward the camera, thumb camera-left", () => {
     const pose = gestureOf(markDone());
     expect(pose.gesture).toBe("mark-done");

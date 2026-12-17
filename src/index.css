@@ -74,6 +74,16 @@ button:disabled { opacity: 0.45; cursor: default; }
   padding: 16px 16px 32px;
 }
 
+.page.cook {
+  box-sizing: border-box;
+  height: 100vh;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 8px;
+}
+
 .topbar {
   display: flex;
   flex-wrap: wrap;
@@ -144,16 +154,27 @@ p { margin: 0.4rem 0; }
   display: grid;
   grid-template-columns: 340px minmax(0, 1fr);
   gap: 20px;
-  align-items: start;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
 }
 
 .ingredients h2,
 .step-title { font-size: 28px; }
 
+.ingredients,
+.step-card {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 .ingredient-scroll,
 .step-scroll {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  max-height: calc(100vh - 300px);
 }
 
 .step-scroll { max-width: 42rem; }
@@ -227,12 +248,11 @@ p { margin: 0.4rem 0; }
 .notes summary { min-height: 64px; display: flex; align-items: center; cursor: pointer; }
 
 .camera-bar {
-  position: sticky;
-  bottom: 0;
+  flex: none;
   display: flex;
   gap: 16px;
   align-items: center;
-  padding: 12px 0;
+  padding: 8px 0 0;
   background: var(--bg);
 }
 
@@ -309,6 +329,8 @@ p { margin: 0.4rem 0; }
 @media (max-width: 900px) {
   .cook-grid { grid-template-columns: 1fr; }
   .step-card { order: -1; }
+  .page.cook { height: auto; overflow: visible; }
+  .ingredient-scroll, .step-scroll { max-height: 50vh; }
 }
 
 @media (prefers-reduced-motion: reduce) {

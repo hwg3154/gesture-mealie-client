@@ -69,16 +69,8 @@ describe("gesture clip", () => {
 
     const runs = gestureRuns(frames).filter((run) => run.gesture !== "none" && run.durationMs >= 400);
     const collapsed = runs.map((run) => run.gesture).filter((gesture, index, all) => index === 0 || gesture !== all[index - 1]);
-    expect(collapsed).toEqual([
-      "mark-done",
-      "open-palm",
-      "scroll-up",
-      "open-palm",
-      "scroll-down",
-      "next",
-      "previous",
-    ]);
-    expect(runs.filter((run) => run.gesture === "open-palm").every((run) => run.durationMs < 700)).toBe(true);
+    expect(collapsed).toEqual(["mark-done", "scroll-up", "scroll-down", "next", "previous"]);
+    expect(runs.some((run) => run.gesture === "open-palm" && run.durationMs >= 200)).toBe(false);
     expect(runs.find((run) => run.gesture === "scroll-up")!.startMs).toBeGreaterThan(3000);
     expect(runs.find((run) => run.gesture === "scroll-down")!.startMs).toBeGreaterThan(5000);
 

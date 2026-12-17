@@ -56,4 +56,54 @@ test("classifies the sample video and does not act while unarmed", async ({ page
   expect(names.indexOf("next")).toBeLessThan(names.indexOf("previous"));
   const after = frames.filter((frame) => frame.tMs > 10800 && frame.gesture !== "none");
   expect(after).toEqual([]);
+  const events = await page.evaluate(() => window.__gestureEvents ?? []);
+  expect(events).toEqual([]);
+});
+
+test("pre-armed playback fires each of the five actions once", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/r/air-fried-chicken-wings?arm=1");
+  await expect(page.getByRole("heading", { name: /Buttermilk Marinade/ })).toBeVisible();
+  await page.getByRole("button", { name: "Start camera" }).click();
+  await page.waitForFunction(
+    () => (window.__gestureTrace ?? []).some((frame) => frame.tMs > 11000),
+    undefined,
+    { timeout: 30_000 },
+  );
+  const events = await page.evaluate(() => window.__gestureEvents ?? []);
+  const trace = await page.evaluate(() => window.__gestureTrace ?? []);
+  const liveRuns = gestureRuns(
+    trace.map((frame) => ({
+      tMs: frame.tMs,
+      gesture: frame.gesture as GestureName,
+      confidence: frame.confidence,
+      handScore: frame.handScore,
+    })),
+  ).filter((run) => run.gesture !== "none" && run.durationMs >= 200);
+  console.log(
+    JSON.stringify(
+      {
+        events,
+        runs: liveRuns.map((run) => ({ gesture: run.gesture, start: Math.round(run.startMs), hold: Math.round(run.durationMs) })),
+        aroundNext: trace
+          .filter((frame) => frame.tMs > 6800 && frame.tMs < 8600)
+          .map((frame) => `${Math.round(frame.tMs)} ${frame.gesture} ${frame.thumbAngleDeg ?? ""}`),
+      },
+      null,
+      2,
+    ),
+  );
+  const actions = events.map((event) => (event.type === "scroll" ? `scroll-${event.direction}` : event.type));
+  expect(actions).toEqual(["mark-done", "scroll-up", "scroll-down", "next", "previous"]);
+  const at = (type: string, direction?: string) => events.find((event) => event.type === type && (direction == null || event.direction === direction))!.tMs;
+  expect(at("mark-done")).toBeGreaterThan(400);
+  expect(at("mark-done")).toBeLessThan(2600);
+  expect(at("scroll", "up")).toBeGreaterThan(2400);
+  expect(at("scroll", "up")).toBeLessThan(5200);
+  expect(at("scroll", "down")).toBeGreaterThan(4800);
+  expect(at("scroll", "down")).toBeLessThan(7600);
+  expect(at("next")).toBeGreaterThan(6400);
+  expect(at("next")).toBeLessThan(9200);
+  expect(at("previous")).toBeGreaterThan(8200);
+  expect(at("previous")).toBeLessThan(11200);
 });

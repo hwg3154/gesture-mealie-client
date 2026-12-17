@@ -69,8 +69,46 @@ function listeningOrIdle(state: SessionState): SessionState {
   };
 }
 
-export function stepSession(state: SessionState, frame: { tMs: number; read: FrameRead }) {
+function emitHeld(pose: GestureName, events: SessionEvent[]) {
+  if (pose === "scroll-up") events.push({ type: "scroll", direction: "up" });
+  else if (pose === "scroll-down") events.push({ type: "scroll", direction: "down" });
+  else if (pose === "mark-done") events.push({ type: "mark-done" });
+  else if (pose === "next") events.push({ type: "next" });
+  else if (pose === "previous") events.push({ type: "previous" });
+  else if (pose === "thumbs-up") events.push({ type: "check-ingredient" });
+}
+
+// The pose lasted until the sample that broke it, but only one sampling interval past the last hit.
+function release(state: SessionState, tMs: number, events: SessionEvent[], sampleMs: number): SessionState {
+  if (state.mode === "fired" || state.mode === "repeating" || state.mode === "listening" || state.mode === "idle") {
+    return listeningOrIdle(state);
+  }
+  const endMs = Math.min(tMs, (state.lastPoseAt ?? tMs) + sampleMs);
+  if (state.mode === "arming" && state.pose === "open-palm" && endMs - state.since >= HOLD_MS) {
+    if (state.armed) {
+      events.push({ type: "disarmed", reason: "palm" });
+      return { ...initialSession(), noHandSince: state.noHandSince };
+    }
+    events.push({ type: "armed" });
+    return { ...listeningOrIdle({ ...state, armed: true }), noHandSince: state.noHandSince };
+  }
+  if (state.mode === "stopping" && endMs - state.since >= FIST_HOLD_MS) {
+    events.push({ type: "pause" });
+    return initialSession();
+  }
+  if (state.mode === "holding" && state.pose && endMs - state.since >= HOLD_MS) {
+    emitHeld(state.pose, events);
+  }
+  return listeningOrIdle(state);
+}
+
+export function stepSession(state: SessionState, frame: { tMs: number; read: FrameRead; sampleMs?: number }) {
   const tMs = frame.tMs;
+  const sampleMs = Math.max(0, frame.sampleMs ?? 0);
+  // The pose began during the unsampled gap before the first hit.
+  const onsetMs = sampleMs;
+  // One missed sample in the middle, plus a short flicker tolerance.
+  const graceMs = sampleMs + POSE_GRACE_MS;
   let s: SessionState = { ...state };
   const events: SessionEvent[] = [];
 
@@ -84,7 +122,7 @@ export function stepSession(state: SessionState, frame: { tMs: number; read: Fra
     } else {
       s.noHandSince = null;
     }
-    if (s.mode !== "idle" && s.mode !== "listening") s = listeningOrIdle(s);
+    if (s.mode !== "idle" && s.mode !== "listening") s = release(s, tMs, events, sampleMs);
     return finish(s, events, tMs);
   }
 
@@ -94,9 +132,19 @@ export function stepSession(state: SessionState, frame: { tMs: number; read: Fra
     const bridging =
       (s.mode === "holding" || s.mode === "arming" || s.mode === "stopping" || s.mode === "repeating") &&
       s.lastPoseAt != null &&
-      tMs - s.lastPoseAt <= POSE_GRACE_MS;
+      tMs - s.lastPoseAt <= graceMs;
     if (bridging) return finish(s, events, tMs);
-    return finish(listeningOrIdle(s), events, tMs);
+    return finish(release(s, tMs, events, sampleMs), events, tMs);
+  }
+  const previousPose = s.pose;
+  const previousMode = s.mode;
+  if (
+    previousPose &&
+    previousPose !== gesture &&
+    (previousMode === "holding" || previousMode === "arming" || previousMode === "stopping" || previousMode === "repeating" || previousMode === "fired")
+  ) {
+    s = release(s, tMs, events, sampleMs);
+    if (events.some((event) => event.type === "pause")) return finish(s, events, tMs);
   }
   s.lastPoseAt = tMs;
 
@@ -108,7 +156,7 @@ export function stepSession(state: SessionState, frame: { tMs: number; read: Fra
     if (s.mode !== "arming" || s.pose !== "open-palm") {
       s.mode = "arming";
       s.pose = "open-palm";
-      s.since = tMs;
+      s.since = tMs - onsetMs;
       s.lastFired = null;
       s.lastScrollAt = null;
     } else if (tMs - s.since >= HOLD_MS) {
@@ -131,7 +179,7 @@ export function stepSession(state: SessionState, frame: { tMs: number; read: Fra
     if (s.mode !== "stopping" || s.pose !== "pause") {
       s.mode = "stopping";
       s.pose = "pause";
-      s.since = tMs;
+      s.since = tMs - onsetMs;
       s.lastFired = null;
       s.lastScrollAt = null;
     } else if (tMs - s.since >= FIST_HOLD_MS) {
@@ -146,7 +194,7 @@ export function stepSession(state: SessionState, frame: { tMs: number; read: Fra
     if (s.pose !== gesture || (s.mode !== "holding" && s.mode !== "repeating")) {
       s.mode = "holding";
       s.pose = gesture;
-      s.since = tMs;
+      s.since = tMs - onsetMs;
       s.lastScrollAt = null;
       s.lastFired = null;
     } else if (s.mode === "holding" && tMs - s.since >= HOLD_MS) {
@@ -166,7 +214,7 @@ export function stepSession(state: SessionState, frame: { tMs: number; read: Fra
   if (s.pose !== gesture || s.mode !== "holding") {
     s.mode = "holding";
     s.pose = gesture;
-    s.since = tMs;
+    s.since = tMs - onsetMs;
     s.lastFired = null;
     s.lastScrollAt = null;
   } else if (tMs - s.since >= HOLD_MS) {

@@ -3,7 +3,7 @@ import { Dialog } from "./Dialog";
 const ROWS: [string, string, string][] = [
   ["Arm or disarm", "Open palm, hold", "Buttons work while disarmed"],
   ["Scroll up / down", "Two fingers up / two fingers sideways", "Wheel, or ↑ ↓ and K J"],
-  ["Previous / next step", "Thumb right / thumb left", "P N, or ← →"],
+  ["Previous / next step", "Thumb to your left (camera right) = previous. Thumb to your right (camera left) = next", "P N, or ← →"],
   ["Mark step done", "L shape", "Enter or C toggles"],
   ["Check ingredient", "Thumbs up", "The row checkbox. X toggles, I moves, Z undoes"],
   ["Pause camera", "Closed fist", "Escape or Pause"],
