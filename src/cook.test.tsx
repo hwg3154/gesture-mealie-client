@@ -137,9 +137,9 @@ it("keeps the long step body in the scroller and the actions outside it", async 
   renderCook(recipe.slug);
   const scroller = await screen.findByTestId("step-scroller");
   expect(scroller.textContent).toContain("Meanwhile, heat the milk");
-  expect(scroller.textContent?.length).toBeGreaterThan(469);
+  expect(scroller.textContent).toContain("individual gratin dishes");
   expect(scroller.contains(screen.getByTestId("step-actions"))).toBe(false);
-  expect(scroller.className).toContain("step-scroll");
+  expect(scroller.className).toContain("step-body");
 });
 
 it("skips a section header and highlights a referenced ingredient", async () => {

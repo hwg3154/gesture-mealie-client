@@ -15,7 +15,7 @@ npm run dev:mock
 
 Open http://127.0.0.1:5173. Search, open a recipe, and use the buttons or keys. `R` starts the camera. An open palm held about 700ms arms the session; until then the action poses do nothing. A second open palm, or 12 seconds with no hand, disarms. `Escape` pauses the camera. `R` resumes it, disarmed.
 
-The list fixture has seven recipes. Four have full captures under `fixtures/mealie/`. Creamy steak pasta, sesame cucumber salad, and skin-on grilled chicken drums are in the list only: `GET https://yum.harrisongrant.org/api/recipes/{slug}` returned 401 without a token, so those cook pages say the recipe is not available. Dropping `r-{slug}.json` next to the other captures is enough; the mock indexes every `r-*.json` by slug and id.
+The list fixture has seven recipes. Each one has a full capture at `fixtures/mealie/r-{slug}.json`, and the mock indexes those files by slug and id.
 
 ## Tests
 

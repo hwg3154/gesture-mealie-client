@@ -123,7 +123,7 @@ Palette:
 - Dark, when the OS asks: text `#f4f1ea` on `#14161a`, same accent.
 - Keyboard focus is a 3px `#1d4ed8` outline.
 
-The camera thumbnail sits at the bottom left, about 200px wide, mirrored, with the landmark dots drawn on the thumbnail only. Its border is gray when idle, amber while a hold is charging, green while listening. Next to it: a one-word state (`Idle`, `Listening`, `Paused`), the recognized category and score, and a progress ring for holds. A polite live region announces committed actions ("Step 3 marked done", "Checked garlic"). The ingredient toast is the visible form of that announcement, with Undo. The video element is `aria-hidden`.
+The camera thumbnail sits along the bottom, mirrored, with the landmark dots drawn on the thumbnail only. On the cook view it is about 114px wide so the step text keeps eight lines on a 768px-tall window. Its border is gray when idle, amber while a hold is charging, green while listening. Next to it: a one-word state (`Idle`, `Listening`, `Paused`), the recognized category and score, and a progress ring for holds. A polite live region announces committed actions ("Step 3 marked done", "Checked garlic"). The ingredient toast is the visible form of that announcement, with Undo. The video element is `aria-hidden`.
 
 ## Mealie API
 

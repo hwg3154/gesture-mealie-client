@@ -81,7 +81,7 @@ button:disabled { opacity: 0.45; cursor: default; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-bottom: 8px;
+  padding: 8px 16px 4px;
 }
 
 .topbar {
@@ -177,12 +177,25 @@ p { margin: 0.4rem 0; }
   overflow-y: auto;
 }
 
-.step-scroll { max-width: 42rem; }
+.step-scroll {
+  max-width: 42rem;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.step-read {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+}
 
 .step-card {
   background: var(--card);
   border-left: 6px solid var(--accent);
-  padding: 16px 20px 12px;
+  padding: 8px 16px;
 }
 
 .step-num {
@@ -193,9 +206,12 @@ p { margin: 0.4rem 0; }
 
 .step-body {
   font-size: 40px;
-  line-height: 1.35;
+  line-height: 54px;
   max-width: 42rem;
+  overflow-y: auto;
 }
+
+.step-body p { margin: 0; }
 
 .step-body img {
   max-width: 100%;
@@ -209,7 +225,7 @@ p { margin: 0.4rem 0; }
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 16px;
+  margin-top: 8px;
 }
 
 .step-actions button { flex: 1; }
@@ -228,14 +244,23 @@ p { margin: 0.4rem 0; }
 .ing-section { font-size: 22px; margin: 16px 0 4px; }
 .in-step { font-size: 16px; border: 2px solid var(--accent); padding: 2px 6px; }
 
+.neighbors { display: flex; gap: 8px; }
+
 .neighbor {
-  width: 100%;
+  width: auto;
+  flex: 1;
+  min-width: 0;
   justify-content: flex-start;
-  gap: 12px;
+  gap: 8px;
   background: transparent;
   border: none;
   opacity: 0.72;
   text-align: left;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 4px;
+  font-size: 16px;
+  line-height: 1.2;
 }
 
 .neighbor span:last-child {
@@ -250,11 +275,21 @@ p { margin: 0.4rem 0; }
 .camera-bar {
   flex: none;
   display: flex;
-  gap: 16px;
+  gap: 12px;
   align-items: center;
-  padding: 8px 0 0;
+  padding: 4px 0 0;
   background: var(--bg);
 }
+
+.page.cook .topbar { margin-bottom: 8px; }
+.page.cook .topbar h1 { font-size: 28px; line-height: 1.1; }
+.page.cook .topbar p { margin: 0; line-height: 1.2; }
+.page.cook .camera-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; }
+.page.cook .camera-meta p { margin: 0; font-size: 18px; line-height: 1.2; }
+.page.cook .state-word { font-size: 18px; }
+.page.cook .ring { width: 36px; height: 36px; }
+.page.cook .thumb { width: 114px; border-width: 3px; }
+.page.cook .thumb-mirror video { width: 114px; height: 64px; }
 
 .thumb {
   width: 200px;
@@ -326,11 +361,15 @@ p { margin: 0.4rem 0; }
   border: 0;
 }
 
+@media (min-width: 901px) {
+  .step-body { height: round(down, 100cqh, 54px); }
+}
+
 @media (max-width: 900px) {
   .cook-grid { grid-template-columns: 1fr; }
   .step-card { order: -1; }
   .page.cook { height: auto; overflow: visible; }
-  .ingredient-scroll, .step-scroll { max-height: 50vh; }
+  .ingredient-scroll, .step-body { max-height: 50vh; }
 }
 
 @media (prefers-reduced-motion: reduce) {

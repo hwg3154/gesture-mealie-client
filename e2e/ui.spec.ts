@@ -26,6 +26,24 @@ test("browses, searches, and cooks a recipe without a token", async ({ page }) =
   await expect(page.getByRole("checkbox", { name: /chicken wing/ })).toBeChecked();
 });
 
+test("opens every listed recipe", async ({ page }) => {
+  const recipes = [
+    ["air-fried-chicken-wings", "Air Fried Chicken Wings"],
+    ["creamy-steak-pasta", "Creamy Steak Pasta"],
+    ["crispy-rice-sushi-bites", "Crispy Rice Sushi Bites"],
+    ["lobster-mac-and-cheese", "Lobster Mac and Cheese"],
+    ["overnight-cinnamon-rolls-recipe", "Overnight Cinnamon Rolls Recipe"],
+    ["sesame-cucumber-salad", "Sesame Cucumber Salad"],
+    ["skin-on-grilled-chicken-drums", "Skin on grilled chicken drums"],
+  ] as const;
+  for (const [slug, name] of recipes) {
+    await page.goto(`/r/${slug}`);
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+    await expect(page.getByTestId("step-position")).toContainText("Step 1 of");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  }
+});
+
 test("the long lobster step scrolls inside the pane", async ({ page }) => {
   await page.goto("/r/lobster-mac-and-cheese");
   await page.getByRole("button", { name: "Next" }).click();

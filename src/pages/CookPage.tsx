@@ -311,13 +311,22 @@ export function CookPage({ slug }: { slug: string }) {
         </section>
         <section className="step-card" aria-label="Current step">
           {step && (
-            <div className="step-scroll" data-pane="step" data-testid="step-scroller" ref={stepRef} tabIndex={0}>
+            <div className="step-scroll">
               <h2 className="step-title">
                 <span className="step-num">{index + 1}</span>
                 {done && <span aria-label="completed">✓ </span>}
                 {heading}
               </h2>
-              <div className="step-body" dangerouslySetInnerHTML={{ __html: sanitizeStepHtml(step.text || "") }} />
+              <div className="step-read">
+                <div
+                  className="step-body"
+                  data-pane="step"
+                  data-testid="step-scroller"
+                  ref={stepRef}
+                  tabIndex={0}
+                  dangerouslySetInnerHTML={{ __html: sanitizeStepHtml(step.text || "") }}
+                />
+              </div>
             </div>
           )}
           <div className="step-actions" data-testid="step-actions">

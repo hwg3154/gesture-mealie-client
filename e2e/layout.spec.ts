@@ -46,6 +46,23 @@ for (const viewport of [
         expect(box, `${recipe.slug} step ${step}`).toBeTruthy();
         expect(box!.y).toBeGreaterThanOrEqual(0);
         expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
+        const pane = await page.getByTestId("step-scroller").evaluate((el) => {
+          const line = parseFloat(getComputedStyle(el).lineHeight);
+          return { client: el.clientHeight, line };
+        });
+        expect(pane.line, `${recipe.slug} step ${step}`).toBe(54);
+        expect(pane.client % pane.line, `${recipe.slug} step ${step}`).toBe(0);
+        expect(pane.client, `${recipe.slug} step ${step}`).toBeGreaterThanOrEqual(7 * pane.line);
+        if (recipe.slug === "lobster-mac-and-cheese" && step === 3) {
+          console.log(
+            JSON.stringify({
+              viewport: `${viewport.width}x${viewport.height}`,
+              paneHeight: pane.client,
+              lineHeight: pane.line,
+              lines: pane.client / pane.line,
+            }),
+          );
+        }
         const total = Number((await page.getByTestId("step-position").innerText()).match(/of (\d+)/)?.[1]);
         if (step < total) {
           await next.click();
