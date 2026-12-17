@@ -286,6 +286,8 @@ Thumb angle, measured from the raw image's +x axis (camera-right), with up at 90
 - The bands between, 25° to 65° and 115° to 155°, are empty. A diagonal thumb is no command.
 - A thumb pointing down is no command.
 
+Measured on `fixtures/test/gestures_sample_00a4.mp4` (landmark 2 → 4): the L thumb is about 104–109°, not horizontal; next is about 136–144° and previous about 44–49°. The client therefore treats horizontal as within 52° of 0° or 180°, which still leaves a gap before the thumbs-up band. A finger is extended from the tip-to-MCP ratio alone. The wrist-distance test marks straight sideways fingers as curled on this file, and that misread the move into the V. Two-finger poses in the clip keep the thumb out, so scroll does not also require a curled thumb. Ring and pinky still have to be curled, which is what separates them from an open palm.
+
 Scroll up versus open palm: scroll up needs the ring and pinky curled and the index and middle up. An open palm needs the ring and pinky extended as well. Three fingers, or a wide hand that is not clearly one or the other, is no class.
 
 ### Arming
