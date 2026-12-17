@@ -8,35 +8,43 @@ This is a decision doc. Alternatives are recorded only where the choice has a re
 
 - Read a recipe from about a meter away: one large step, a visible ingredient list, high contrast.
 - Drive every cook action with one hand, and with the keyboard or mouse when the camera is wrong.
-- Talk to the existing Mealie at `https://yum.harrisongrant.org` through a same-origin `/api` proxy, so the browser never needs CORS.
+- Talk to the existing Mealie through a same-origin `/api` on `https://cook.harrisongrant.org`, so the browser never needs CORS.
 - Keep camera frames inside the tab. The container never receives them.
-- Run on the homelab in Docker, published with the existing Cloudflare Tunnel.
+- Run on the homelab in Docker, on the existing Cloudflare Tunnel, with Cloudflare Access in front of that hostname.
 
 ## Non-goals (v1)
 
 - Meal plans, shopping lists, offline caching, servings scaling.
-- Username/password login, token refresh, or a Mealie account switcher.
+- Username/password login against Mealie, token refresh, or an account switcher. The gate in front of this app is Cloudflare Access, not a Mealie login.
 - Server-side inference, a custom-trained gesture model, or a second vision model.
-- Timers. `durationSeconds` is shown as text when Mealie has it. A countdown is later.
-- Writing cook progress back onto the recipe. See [Completion state](#completion-state).
+- Timers and countdowns. v3.29.0 steps have no duration field.
+- Any write to Mealie. Cook progress stays in the browser. See [Completion state](#completion-state).
+
+## Future work
+
+- Last-made. That is `GET /api/households/self/recipes/{recipe_slug}` and `PATCH /api/recipes/{slug}/last-made` ("I made this"). v1 calls neither. On v3.29.0 `RecipeLastMade.timestamp` is required, so a later write sends an ISO timestamp and cannot clear the date with null.
+- The other non-goals above, if he wants them after the cook view is in daily use.
 
 ## Decisions
 
 | Topic | Choice |
 | --- | --- |
-| Stack | React, TypeScript, Vite. TanStack Query for Mealie reads. Cook session in a React context. |
+| Stack | React, TypeScript, Vite. TanStack Query for Mealie reads. Cook session in a React context. DOMPurify for step HTML. |
 | Vision | `@mediapipe/tasks-vision` `GestureRecognizer` only, `VIDEO` mode. Landmarks come back on the same result, so there is no `HandLandmarker`. |
 | Assets | Wasm and `gesture_recognizer.task` are files in the image. Runtime loads them from this origin. |
 | Token | Long-lived Mealie API token, pasted in Settings, stored in `localStorage`. |
 | Cook progress | `localStorage` on this browser, keyed by Mealie user id and recipe id. |
-| "I made this" | A button. It calls Mealie's last-made endpoint. Finishing the last step does not. |
+| Mealie writes | None. The app is read-only. Last-made is future work. |
+| Public URL | `https://cook.harrisongrant.org` on the existing Cloudflare Tunnel. Access login covers the whole hostname. |
+| Upstream | `MEALIE_UPSTREAM` is Mealie's LAN address, for example `http://<lan-ip>:9000`. The app container is a different machine. Not `https://yum.harrisongrant.org`. |
+| Camera | Built-in lid webcam, facing him. Gestures are a hand raised toward the laptop, about a meter away, with his face in frame. |
 | Arming | Hold Victory for 700ms to listen. Actions are ignored until then. |
 | Camera pause | A still Closed_Fist held for 900ms stops the camera track. Resume is a button. |
 | Theme | Light, high contrast, plus a dark palette when `prefers-color-scheme: dark`. |
 
 ## User flows
 
-**First visit.** Settings asks for a token. The page calls `GET /api/users/self`. On 200 it stores the token and the user id and opens the recipe list. On 401 the field stays, with the error inline. Nothing is sent anywhere except `/api` on this origin.
+**First visit.** Cloudflare Access shows its login page for `cook.harrisongrant.org` before the app loads. Settings then asks for a Mealie token. The page calls `GET /api/users/self`. On 200 it stores the token and the user id and opens the recipe list. On 401 the field stays, with the error inline. API calls stay on this origin.
 
 **Find a recipe.** Home is a search box and large cards. Typing is debounced (250ms) into `GET /api/recipes`. A card links to `/r/{slug}`.
 
@@ -44,7 +52,7 @@ This is a decision doc. Alternatives are recorded only where the choice has a re
 
 **Leave and come back.** Progress is written locally on each change. A reload returns to the same step, checks, and token. Closing the laptop lid stops the camera because the track dies with the page.
 
-**Done cooking.** He can press "I made this", which stamps the household last-made time. He can also just leave. Local checks remain until he clears them.
+**Done cooking.** He leaves the page. Local checks remain until he clears them. v1 does not tell Mealie the recipe was made.
 
 **Pause.** A still fist, or Escape, or the Pause button, stops the `MediaStreamTrack`. The LED should go off. The recipe stays on screen. Resume is the same button or `R`. There is no resume gesture, because the camera is off.
 
@@ -54,8 +62,8 @@ Laptop on the counter, roughly a meter away. The step is the page. Everything el
 
 ```
 +------------------------------------------------------------------+
-|  Pasta e ceci          Step 3 of 8            Last made 12 Dec   |
-|  [Search]   [Start camera]   [I made this]   [Settings]          |
+|  Pasta e ceci                         Step 3 of 8               |
+|  [Search]   [Start camera]   [Settings]                         |
 +---------------------------+--------------------------------------+
 |  Ingredients              |  3   Simmer                         |
 |                           |                                      |
@@ -79,6 +87,33 @@ Type scale, with the root at 20px:
 - Step text wraps inside a max width of about 42rem so a line stays readable. The ingredient column is 340px.
 - The current step occupies the pane. Neighbors are one line each, dimmer, and clickable.
 
+The longest step on yum is 469 characters (measured on the live library). At 40px / 1.35 that is on the order of ten lines, and the step column on a laptop is shorter than that once the header, buttons, and camera strip are on screen. The step body scrolls inside its pane (`overflow-y: auto`). Text is not ellipsized. Previous / Mark done / Next stay pinned under the scrolling body, so a long step does not hide them. Neighbor steps stay one line, under those buttons.
+
+Vertical swipe while that pane overflows scrolls only the step body, by about a quarter of the pane. At the top, a further swipe up does nothing. At the bottom, a further swipe down does nothing. Neither falls through into a step change or into the ingredient list. Ingredient scrolling on a long step is the wheel or the keys while that column is focused. Horizontal swipe is the only gesture that changes step, and its bar is tighter than the scroll bar so a vertical scroll that drifts sideways stays a scroll. Rules are in [Mapping](#mapping).
+
+**Step heading.** Use `title` when it is non-empty after trim. When `title` is null or blank, use `summary` the same way. When both are blank, the heading is the step number only. When both are set, show `title` and do not also show `summary`. On yum, Air Fried Chicken Wings puts headings such as "Buttermilk Marinade" in `summary` with an empty `title`. A sushi recipe puts the heading in `title`. `summary` is not assumed to repeat `text`.
+
+**Step body.** `text` is HTML. On Air Fried Chicken Wings, 3 of 48 steps embed an image:
+
+```html
+<img src="/api/media/recipes/{id}/assets/...">
+```
+
+Render through DOMPurify, then set the sanitized string as HTML. Do not assign `text` to `innerHTML` raw. The token sits in `localStorage` on this origin, so a script or an `onerror` in a step would be a full Mealie credential.
+
+DOMPurify profile:
+
+- Keep common recipe markup: `p`, `br`, `strong`, `em`, `b`, `i`, `ul`, `ol`, `li`, `a`, `img`, `blockquote`, `h1`–`h3`, `span`.
+- Links: `href` must be `http:` or `https:`. `target="_blank"` with `rel="noopener noreferrer"`.
+- Images: keep `src` only when it starts with `/api/media/`. Reject `http:`, `https:`, `data:`, `javascript:`, and protocol-relative `//`.
+- Drop event handler attributes, `style`, and `srcset`.
+
+Images inside the step pane: `max-width: 100%`, `height: auto`, `max-height: 40vh`. A photo stays in the column.
+
+**Ingredients.** A row is a section header when `title` is non-empty after trim and `display` is empty after trim. Null `title` counts as empty. Header rows have no checkbox. Every other row shows `display` and can be checked. No recipe on yum has a section header, so this rule is untested. Ship it, and do not block the cook view on finding an example.
+
+`ingredientReferences` highlight matching ingredient rows when the array is non-empty. On yum no step has any references, so the highlight simply does not appear. An empty array is the normal case, not an error.
+
 Palette:
 
 - Light: text `#161616` on `#f6f3ec`, step card `#fffdf8`, current-step bar `#c2410c` (6px).
@@ -86,69 +121,64 @@ Palette:
 - Dark, when the OS asks: text `#f4f1ea` on `#14161a`, same accent.
 - Keyboard focus is a 3px `#1d4ed8` outline.
 
-The camera thumbnail sits at the bottom left, about 200px wide, mirrored, with the landmark dots drawn on the thumbnail only. Its border is gray when idle, amber while a hold is charging, green while listening. Next to it: a one-word state (`Idle`, `Listening`, `Paused`), the recognized category and score, and a progress ring for holds. A polite live region announces committed actions ("Step 3 marked done", "Garlic checked"). The video element is `aria-hidden`.
-
-Linked ingredients: the focused step's `ingredientReferences[].referenceId` values highlight matching rows. That is a visual cue only.
-
-Section rows: an ingredient whose `title` is non-empty and whose `display` is empty renders as a header with no checkbox. Every other row shows `display` and can be checked. Confirm this against one real recipe on yum during implementation; the schema allows both fields on the same row, and the OpenAPI text does not describe headers.
+The camera thumbnail sits at the bottom left, about 200px wide, mirrored, with the landmark dots drawn on the thumbnail only. Its border is gray when idle, amber while a hold is charging, green while listening. Next to it: a one-word state (`Idle`, `Listening`, `Paused`), the recognized category and score, and a progress ring for holds. A polite live region announces committed actions ("Step 3 marked done", "Checked garlic"). The ingredient toast is the visible form of that announcement, with Undo. The video element is `aria-hidden`.
 
 ## Mealie API
 
-Verified on **2026-12-17** against:
+yum is **Mealie v3.29.0**. Checked on **2026-12-17**:
 
-- [API usage](https://docs.mealie.io/documentation/getting-started/api-usage/) (fetched that day).
-- `https://demo.mealie.io/openapi.json` (`openapi` 3.1.0, `info.version` `nightly`).
-- The v3.33.0 tag, which is the latest stable release (published 2026-12-12). The docs install guide pins `ghcr.io/mealie-recipes/mealie:v3.33.0`. `recipe_crud_routes.py` on that tag still exposes `GET /api/recipes`, `GET /api/recipes/{slug}`, and `PATCH /api/recipes/{slug}/last-made`.
-- `HouseholdRecipeSummary.lastMade` is a date-time or null in that spec. Mealie's tests for `GET /api/households/self/recipes/{recipe_slug}` expect 200 and a null `lastMade` when the household has no date (`test_create_timeline_events.py`). v1 treats null as "no date" and hides the line.
+- `GET https://yum.harrisongrant.org/api/app/about` returned `"version": "v3.29.0"`. That route has no security requirement.
+- `https://yum.harrisongrant.org/openapi.json` (`openapi` 3.1.0, `info.version` `v3.29.0`). Shapes below are from that file.
+- A `GET /api/recipes` with no token returned **401**. A `GET /api/media/recipes/{bad-uuid}/images/tiny-original.webp` with no token returned **422** (validation), not 401. Media routes in the spec have `security` omitted. Recipe, user, and household routes use `OAuth2PasswordBearer`.
 
-yum's version was not queried. If it is behind v3.33.0, re-check the pagination envelope and whether `lastMade` still appears on the recipe body. See [Open questions](#open-questions).
+Library notes from that same instance, used in the layout above: Air Fried Chicken Wings has 48 steps, 3 of them with an `<img>` in `text`, headings in `summary`; a sushi recipe uses `title` for headings; the longest step is 469 characters; no step has `ingredientReferences`; no ingredient row is a section header.
 
 ### Auth header
 
-The OpenAPI security scheme is `OAuth2PasswordBearer` (`tokenUrl: /api/auth/token`) on the recipe and user routes. The usage doc says to create a long-lived token at `/user/profile/api-tokens` and send it as a bearer token. v1 does that:
+Recipe and user routes declare `OAuth2PasswordBearer` (`tokenUrl: /api/auth/token`). The [API usage](https://docs.mealie.io/documentation/getting-started/api-usage/) doc says to create a long-lived token at `/user/profile/api-tokens` and send it as a bearer token. v1 does that on JSON calls:
 
 ```
 Authorization: Bearer <token>
 ```
 
-There is no login call. `POST /api/auth/token` is unused.
+There is no login call. `POST /api/auth/token` is unused. The browser adds the header in the fetch wrapper. Plain `<img>` requests do not, and on v3.29.0 they do not need to.
 
 Create the token as the household user who cooks. Mealie tokens are not scoped; they carry that user's permissions.
 
 ### Endpoints v1 calls
 
-| Need | Request | Response we use |
-| --- | --- | --- |
-| Validate token | `GET /api/users/self` | `id`, `username`, `fullName`, `household` |
-| List and search | `GET /api/recipes` | Envelope below. Cards use `id`, `name`, `slug`, `description`, `totalTime`, `image` |
-| One recipe | `GET /api/recipes/{slug}` | `RecipeOut`. `{slug}` is a slug or an id |
-| Image | `GET /api/media/recipes/{recipe_id}/images/{file_name}` | Image bytes. `file_name` is `original.webp`, `min-original.webp`, or `tiny-original.webp` |
-| Last made, read | `GET /api/households/self/recipes/{recipe_slug}` | `lastMade`, `recipeId` |
-| Last made, write | `PATCH /api/recipes/{slug}/last-made` | Body `{"timestamp": "<ISO-8601>"}`. Response is the recipe. v1 ignores the body and refreshes the household GET |
+| Need | Request | Auth on v3.29.0 | Response we use |
+| --- | --- | --- | --- |
+| Validate token | `GET /api/users/self` | Bearer | `UserOut`: `id`, `username`, `fullName`, `household` |
+| List and search | `GET /api/recipes` | Bearer | Envelope below. Cards use `id`, `name`, `slug`, `description`, `totalTime`, `image` |
+| One recipe | `GET /api/recipes/{slug}` | Bearer | `Recipe-Output`. `{slug}` is a slug or an id |
+| Card and header image | `GET /api/media/recipes/{recipe_id}/images/{file_name}` | none | Image bytes. `file_name` is `original.webp`, `min-original.webp`, or `tiny-original.webp` |
+| Image inside a step | `GET /api/media/recipes/{recipe_id}/assets/{file_name}` | none | Bytes. `file_name` is a single path segment. Step HTML points here |
+
+`Recipe-Output` has no `lastMade` field. v1 does not call the household last-made GET or the PATCH. Both are [future work](#future-work). The nginx allowlist is the GET rows in this table, and nothing else.
 
 List query, from the spec: `search`, `page` (default 1), `perPage` (default 50), `orderBy`, `orderDirection` (`asc` or `desc`, default `desc`). v1 sends `perPage=24`. With an empty search box, `orderBy=name&orderDirection=asc`. With a search string, the same order, and `search` set to the typed text. Filtering stays on the server.
 
 `perPage=-1` returns every recipe. v1 does not use it.
 
-Pagination JSON is snake_case and the array is `items`:
+Pagination JSON is snake_case and the array is `items` (`PaginationBase_RecipeSummary_`):
 
 ```json
 { "page": 1, "per_page": 24, "total": 0, "total_pages": 0, "items": [], "next": null, "previous": null }
 ```
 
-The usage guide's example still shows a `data` array. The demo schema `PaginationBase_RecipeSummary_` and `PaginationBase` in v3.33.0 both use `items`. Trust `items`.
+The usage guide's example still shows a `data` array. yum's schema uses `items`.
 
-Recipe document fields are camelCase. `RecipeSummary` (the list) has no ingredients and no instructions. `RecipeOut` adds:
+Recipe document fields are camelCase. `RecipeSummary` (the list) has no ingredients and no instructions. `Recipe-Output` adds `recipeIngredient`, `recipeInstructions`, `nutrition`, `settings`, `assets`, `notes`, `extras`, `comments`, plus `cookTime` on both the summary and the full recipe.
 
-- `recipeIngredient[]`: `quantity`, `unit` (`name`, `abbreviation`, `useAbbreviation`, …), `food` (`name`, …), `note`, `display`, `title`, `originalText`, `referenceId`, `substitutions`.
-- `recipeInstructions[]`: `id` (uuid or null), `title`, `summary`, `text`, `ingredientReferences[]` (`referenceId`), `noteReferences[]`, `durationSeconds` (integer ≥ 1, or null).
-- `notes[]`, `tools[]`, `recipeServings`, `recipeYield`, `extras`, `settings`.
+- `recipeIngredient[]`: `quantity`, `unit`, `food`, `note`, `display`, `title` (string or null), `originalText`, `referenceId`, `substitutions`.
+- `recipeInstructions[]` (`RecipeStep`, required field is `text` only): `id` (uuid or null), `title` (string or null), `summary` (string or null), `text`, `ingredientReferences[]` (`referenceId`), `noteReferences[]` (`referenceId`). There is no `durationSeconds`.
 
-v1 renders ingredient lines from `display` and step bodies from `text`, with `title` when set and `durationSeconds` as a label. `summary` stays unused (it often repeats `text`). `extras` stays unused. Images: if `image` is non-null, cards request `tiny-original.webp` and the cook header requests `min-original.webp`. A null `image` means no request.
+v1 renders ingredient lines from `display`. Headings and HTML bodies follow [Cooking view](#cooking-view). `extras` stays unused. If `image` is non-null, cards request `tiny-original.webp` and the cook header requests `min-original.webp`. A null `image` means no image request. Step `<img>` tags are a separate request to the assets route, with no bearer header.
 
 `Accept-Language` is optional. v1 sends `en-US` and does not build a language picker.
 
-No other routes. In particular the spec has no cook-mode, step-completion, or ingredient-check endpoint. Searched the demo paths for those words on 2026-12-17; the only "cook" paths are cookbooks.
+The spec has no cook-mode, step-completion, or ingredient-check route.
 
 ## Completion state
 
@@ -173,11 +203,9 @@ Why local, and why not the fields Mealie does have:
 
 - There is no per-step or per-ingredient completion API.
 - `extras` is a free-form object on the shared recipe. Writing checks there would publish them to the household and could overwrite keys other integrations stored. It also needs recipe write access.
-- `PATCH .../last-made` is a single household timestamp, which Mealie's UI treats as "I made this". It is the wrong shape for "step 3 is done, garlic is checked".
+- `PATCH .../last-made` is one household timestamp. It cannot store "step 3 is done, garlic is checked", and v1 does not call it. See [Future work](#future-work).
 
-The "I made this" button sends the current time to that PATCH, then re-reads the household recipe. It does not clear local checks. Clearing last-made (the API accepts a null timestamp; v3.33.0 added manual edit/clear) is not in v1.
-
-Gesture mark-done and gesture ingredient-check only move forward. Undo is the button, Enter (steps), or `x` (ingredients), so a pose held a moment too long cannot wipe a check.
+Gesture mark-done only moves forward. Undo for a step is the button, Enter, or `C`. A Pointing_Up check also only moves forward, and it shows a toast with Undo (and `Z`) because that pose is easy to hit while pointing at the screen. A pose held a moment too long cannot wipe a check on its own.
 
 ## Token storage
 
@@ -189,8 +217,9 @@ Consequences, accepted:
 
 - Any script running on this origin can read the token. v1 ships no analytics and no third-party script. Content-Security-Policy is `script-src 'self' 'wasm-unsafe-eval'` (`wasm-unsafe-eval` is what MediaPipe's Wasm compile needs). `connect-src 'self'`.
 - The token survives until he presses Forget in Settings. Forget removes the token and leaves progress in place.
+- CSP also sets `form-action 'self'` and `base-uri 'self'`, so a sanitized-HTML slip cannot post the token off-origin. `img-src 'self'` covers `/api/media/...` step images.
 - The token is a full user credential. A stolen token can read and change that user's Mealie data until it is deleted at `/user/profile/api-tokens`.
-- Cloudflare Tunnel terminates TLS at Cloudflare, so Cloudflare sees the `Authorization` header on `/api` requests. See [Tunnel](#cloudflare-tunnel).
+- Cloudflare terminates TLS for `cook.harrisongrant.org`, so Cloudflare sees the `Authorization` header on `/api` requests. Access is the login gate in front of that. See [Tunnel and Access](#tunnel-and-access).
 
 The token is never placed in a URL, a query string, or an nginx log. Settings uses a password input with an explicit show toggle. Test calls `/api/users/self` before Save overwrites a working token.
 
@@ -213,8 +242,10 @@ A 401 from any later call clears the in-memory "we are logged in" flag and route
 1. `getUserMedia` with `audio: false`, ideal 640×480, `facingMode: "user"`.
 2. On `requestVideoFrameCallback`, run `recognizeForVideo(video, timestampMs)` when at least 80ms have passed (~12 fps).
 3. If inference took over 50ms, back off to 125ms (~8 fps) until a few fast frames return.
-4. If `landmarks.length >= 2`, drop the frame. Two hands in a kitchen frame are ambiguous, and `numHands: 2` exists so we can see that case. One hand is the contract.
+4. Gesture zone. The camera is the laptop lid, looking at him from about a meter, so his face is in frame and a useful hand is one he raises toward the lens. Palm size is the distance from landmark 0 (wrist) to landmark 9 (middle-finger MCP), in normalized coordinates. Ignore a hand smaller than 0.10: at this distance that is a hand still down at the counter, not a hand at the laptop. Also ignore a wrist with `y < 0.22` (top of the frame, where the face sits). `numHands` is 2 so a second detection is visible. If two hands come back, keep the larger one only when its palm is at least 1.8× the other and the smaller wrist is in the top 40% of the frame (a face-sized false hand). Otherwise drop the frame. Two real hands are not a command.
 5. Update the thumbnail label at most 8 times a second. Dispatch a cook action only when the pure function below says so.
+
+Those size numbers are the starting point for his counter, not a lab measurement. Milestone 3 tunes 0.10 with him standing where he actually cooks. Thresholds are fractions of the frame, so a step closer makes the same motion a larger swipe, and a step farther than about a meter and a half falls under 0.10 and is ignored instead of misread.
 
 The recognizer is created on the main thread:
 
@@ -256,24 +287,29 @@ Poses are holds. Swipes are motion of the wrist (landmark 0) in mirrored normali
 | Action | Input | Gate |
 | --- | --- | --- |
 | Arm or disarm | `Victory` held 700ms | Score ≥ 0.80 to start the ring, then ≥ 0.70. Wrist almost still. |
-| Scroll | Swipe up or down | Listening. See swipe rules. Scrolls the step pane if it overflows, otherwise the ingredient list, by about a quarter of the pane. |
-| Previous / next step | Swipe right / swipe left on the preview | Listening. Does not wrap. |
+| Scroll | Swipe up or down | Listening. If the step body overflows, this scrolls only that body, including at the ends (no step change). If the step fits, it scrolls the ingredient list. About a quarter of the pane. |
+| Previous / next step | Swipe right / swipe left on the mirrored preview | Listening. Horizontal bar is stricter than scroll. Does not wrap. A vertical scroll that drifts does not change the step. |
 | Mark this step done | `Thumb_Up` held 600ms | Listening. No-op if the step is already done. |
-| Check next ingredient | `Pointing_Up` held 600ms | Listening. Skips section headers. No-op, with an announcement, when none remain. |
+| Check next ingredient | `Pointing_Up` held 600ms, wrist still, and not during a swipe | Listening. Skips section headers. Toast names the row and offers Undo. No-op, with an announcement, when none remain. Milestone 3 must show this pose is safe before it is bound. |
 | Pause camera | `Closed_Fist` held 900ms, wrist still | From idle or listening. Aborting the hold returns to the previous state. |
 | Resume camera | Button or `R` | The track is stopped, so a gesture cannot do this. |
 
 Swipe window, all of it required:
 
 - Duration 120–500ms, at least 4 samples.
-- One axis moves ≥ 0.18 of the frame; the other axis moves ≤ 0.6× that.
 - Speed ≥ 0.8 frame-units per second.
+- Scroll (vertical): |dy| ≥ 0.18, and |dx| ≤ 0.45 × |dy|. A sideways drift fails the scroll instead of becoming a step change.
+- Step change (horizontal): |dx| ≥ 0.22, and |dy| ≤ 0.35 × |dx|. Stricter than scroll, so a long-step scroll does not turn the page.
+- Anything in between is dropped.
 - No sample in the window has `Thumb_Up`, `Thumb_Down`, `Pointing_Up`, `Victory`, `Closed_Fist`, or `ILoveYou` at score ≥ 0.6. An open hand or `None` is the expected swipe.
+- Direction is in mirrored preview space (`x' = 1 - x` on the raw wrist landmark). Swipe left on the thumbnail is next step. Swipe right is previous. The sensor image passed to the model stays unmirrored. A fixture locks this, and a laptop pass confirms it before the gesture is bound. See [Testing](#testing).
 
 Holds:
 
 - Five straight samples at score ≥ 0.80 start the ring (~400ms at 12 fps). The ring then fills for the rest of the hold time.
 - The pose must stay ≥ 0.70, with at most two missed samples, and the wrist speed must stay under 0.15 units/second. A moving fist (chopping, stirring) does not count.
+- `Pointing_Up` is what a hand looks like when he points at the laptop to read. Extra gates, on top of the hold: the wrist must have moved less than 0.08 in the 400ms before the ring starts, and no swipe may have fired in the previous 700ms. A point that is also a swipe does not check an ingredient.
+- When a Pointing_Up check commits, a toast stays up for about 8 seconds: the ingredient name, and an Undo button at least 64px tall. `Z` does the same undo. The live region says the same sentence. Milestone 3 logs this pose without applying it, on the kitchen laptop, while he points at the screen, stirs, and swipes. If a casual point announces a check, the gesture is dropped and ingredient checks stay on the checkbox and `X`.
 - After a hold fires, that category cannot fire again until the score has fallen below 0.5 for 200ms.
 - Any committed action, swipe or hold, starts a 450ms cooldown.
 
@@ -312,8 +348,7 @@ Two layers.
 
 - `['me']` → `GET /api/users/self`
 - `['recipes', { search, page }]` → the list
-- `['recipe', slug]` → `RecipeOut`
-- `['lastMade', slug]` → household recipe
+- `['recipe', slug]` → `Recipe-Output`
 
 `staleTime` 5 minutes. Images are `<img>` URLs under `/api/media/...`, not query data. The fetch wrapper reads the token from `localStorage` and sets `Authorization`. Query keys never include the token.
 
@@ -325,33 +360,67 @@ Gesture thresholds live in a plain module (`gestures/interpret.ts`) with no Reac
 
 ## Docker and nginx
 
-One container. Multi-stage build: Node 22 compiles the Vite app, the Wasm directory and the pinned `.task` file land in `dist/mediapipe/`, then `nginx:1.27-alpine` serves `dist`. The official image's `/etc/nginx/templates/*.template` envsubst writes the upstream at start. `MEALIE_UPSTREAM` is required, scheme plus host plus port, no path. Examples: `http://mealie:9000` on a shared Docker network, or `https://yum.harrisongrant.org` if that is all the container can reach. Prefer the internal URL so recipe JSON does not hairpin out through Cloudflare and back.
+One container, on a different LAN machine from Mealie. Multi-stage build: Node 22 compiles the Vite app, the Wasm directory and the pinned `.task` file land in `dist/mediapipe/`, then `nginx:1.27-alpine` serves `dist`. The official image's `/etc/nginx/templates/*.template` envsubst writes the upstream at start.
+
+`MEALIE_UPSTREAM` is Mealie's LAN address: scheme, host, and port, no path. The app container cannot use a Docker network name for Mealie. Example: `http://<lan-ip>:9000`. The port is whatever that machine publishes (Mealie's container listens on 9000; the host mapping may differ). Do not set this to `https://yum.harrisongrant.org`. That name is the public Mealie site and may get its own Access policy later. This proxy would then need a Cloudflare service token, which v1 does not use.
+
+The hop from nginx to that IP is plain HTTP on the LAN, so the config does not turn on `proxy_ssl_server_name`. TLS is the browser-to-Cloudflare hop. `Host` on the upstream request is `$proxy_host` (the LAN IP and port). It is not `cook.harrisongrant.org` and not `yum.harrisongrant.org`. Mealie routes these calls on the path. If the LAN hop is later changed to HTTPS, the certificate name has to match the upstream host; an IP will not match a certificate issued for yum, and pointing the proxy at the public yum name reintroduces Access. Keep the upstream on the LAN.
+
+`/api/` is an allowlist of the GET routes in the table above. Anything else under `/api/`, including `PATCH .../last-made`, returns 404 and is not proxied. Another method on an allowed path is 403 (`limit_except`). The client's `Authorization` header is passed through with `$http_authorization`. The container has no Mealie token to inject. `Cookie` is cleared on the upstream hop so the Access cookie stays at Cloudflare.
 
 ```nginx
 # /etc/nginx/templates/default.conf.template
 server {
   listen 80;
   root /usr/share/nginx/html;
-  include /etc/nginx/snippets/security-headers.conf;
 
-  # .js loaders and .wasm sit in the same directory. Add the wasm type in
-  # http {} next to mime.types if this image's mime.types lacks it.
-  # Do not put a bare `types { }` in this location: that replaces the
-  # mime map and serves the .js loader as octet-stream.
+  # .js loaders and .wasm share /mediapipe/. Do not put a bare `types {}`
+  # in that location: it replaces the mime map and breaks the .js loader.
+  # Confirm mime.types maps .wasm to application/wasm.
+
+  location = /api/users/self {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  location = /api/recipes {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  # Reserved Mealie paths under /api/recipes/ are not recipe slugs.
+  location ~ ^/api/recipes/(suggestions|exports|timeline|bulk-actions|create|shared|test-scrape-url)(/|$) {
+    return 404;
+  }
+
+  location ~ ^/api/recipes/[^/]+$ {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  location ~ ^/api/media/recipes/[0-9a-fA-F-]{36}/images/(original|min-original|tiny-original)\.webp$ {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  location ~ ^/api/media/recipes/[0-9a-fA-F-]{36}/assets/[^/]+$ {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  location /api/ {
+    return 404;
+  }
 
   location /mediapipe/ {
     try_files $uri =404;
     include /etc/nginx/snippets/security-headers.conf;
     add_header Cache-Control "public, max-age=31536000, immutable" always;
-  }
-
-  location /api/ {
-    proxy_pass ${MEALIE_UPSTREAM};
-    proxy_http_version 1.1;
-    proxy_ssl_server_name on;
-    proxy_set_header Host $proxy_host;
-    proxy_set_header Authorization $http_authorization;
-    include /etc/nginx/snippets/security-headers.conf;
   }
 
   location / {
@@ -362,37 +431,54 @@ server {
 }
 ```
 
-`proxy_pass` with a bare origin keeps the incoming URI, so `/api/recipes` stays `/api/recipes`. The official nginx image entrypoint substitutes only environment variables, so `$uri` and `$proxy_host` stay nginx variables unless someone exports env vars with those names.
+`mealie-proxy.conf` is:
 
-An `add_header` in a location drops `add_header`s inherited from the server. The security headers live in a snippet that every location includes. Confirm the image's `mime.types` maps `.wasm` to `application/wasm` (current nginx docker images do).
+```nginx
+proxy_http_version 1.1;
+proxy_set_header Host $proxy_host;
+proxy_set_header Authorization $http_authorization;
+proxy_set_header Cookie "";
+include /etc/nginx/snippets/security-headers.conf;
+```
 
-Access log stays the default combined format, which does not include `Authorization`. Keep it that way. A custom `log_format` that prints `$http_authorization` would write the Mealie token to disk.
+`proxy_pass` is the origin only, so `/api/recipes` stays `/api/recipes`. A regex `location` cannot use `proxy_pass` with a URI path. The official nginx entrypoint substitutes environment variables only, so `$uri` and `$proxy_host` survive as long as those names are not exported into the container environment.
+
+Exact `=` locations win over the regexes. The regexes are listed before `location /api/`, and nginx checks regexes before a plain prefix, so an unlisted `/api/...` path falls through to 404. `add_header` inside a location drops headers inherited from the server, which is why each location includes the security snippet.
+
+The SPA, Wasm, and model are files on this origin. They hold no Mealie token. Access, not nginx auth, is what keeps them off the open internet. A direct hit on the container's LAN port does not pass through Access, so the allowlist still applies there. Do not port-forward that port; cloudflared on this machine is the public path.
+
+Access log stays the default combined format, which does not include `Authorization`. Keep it that way.
 
 ```mermaid
 sequenceDiagram
   participant Browser
+  participant Access as Cloudflare Access
   participant Nginx
-  participant Mealie
-  Browser->>Nginx: GET / and /mediapipe/wasm, /mediapipe/models
-  Nginx-->>Browser: SPA, Wasm, gesture_recognizer.task
+  participant Mealie as Mealie LAN
+  Browser->>Access: GET cook.harrisongrant.org
+  Note over Access: login page, then CF_Authorization cookie
+  Access->>Nginx: document, wasm, model
+  Nginx-->>Browser: static files, no secrets
   Note over Browser: getUserMedia and GestureRecognizer stay in the tab
-  Browser->>Nginx: GET /api/recipes/{slug}<br/>Authorization: Bearer …
-  Nginx->>Mealie: same path and Authorization header
-  Mealie-->>Browser: JSON, via Nginx
+  Browser->>Access: GET /api/recipes/slug same-origin<br/>cookie plus Authorization Bearer
+  Access->>Nginx: forwarded
+  Nginx->>Mealie: GET http://lan-ip:port/api/recipes/slug<br/>Authorization only, Cookie cleared
+  Mealie-->>Browser: JSON, via Nginx and Access
 ```
 
-Compose is a single service, port 80 published on the homelab, `restart: unless-stopped`, `MEALIE_UPSTREAM` set in the environment. No volume is required; progress and the token are in the browser. Memory limit around 128M is enough for nginx plus static files.
+Compose is a single service, `restart: unless-stopped`, `MEALIE_UPSTREAM` set in the environment. No volume. Memory limit around 128M is enough for nginx plus static files.
 
-Security headers on every response: `Content-Security-Policy` as in the token section (`img-src 'self' blob:`, `media-src 'self' blob:`, `worker-src 'self' blob:`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Permissions-Policy: camera=(self)`.
+Security headers on every response: `Content-Security-Policy` as in the token section (`img-src 'self' blob:`, `media-src 'self' blob:`, `worker-src 'self' blob:`, `form-action 'self'`, `base-uri 'self'`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Permissions-Policy: camera=(self)`.
 
-### Cloudflare Tunnel
+### Tunnel and Access
 
-cloudflared already publishes homelab ports. This app is another published hostname pointing at the container's port.
+cloudflared already runs for the homelab. Add hostname `cook.harrisongrant.org` pointing at this container's port.
 
-- Put Cloudflare Access (or an equivalent gate he already uses) on that hostname, covering `/` and `/api`. Without it, anyone who can open the hostname can hit the Mealie proxy. They still need a bearer token to get data, and they do not get his token out of his browser, but the proxy is an extra front door onto yum.
-- The tunnel terminates TLS, so Cloudflare can see the bearer token. That is inherent to proxying `/api` through the tunnel. An internal `MEALIE_UPSTREAM` avoids a second trip, and it does not hide the header from Cloudflare on the browser-facing hop.
-- Do not enable "cache everything" on `/api`. Do not inject Cloudflare scripts into the HTML; they would run on the origin that holds the token and would fight the CSP.
-- Camera frames are not uploaded. A proxy log should show JSON and image GETs, never a stream of JPEGs.
+Cloudflare Access is the primary gate. One Access application on that hostname, all paths, with his login. The browser then holds a `CF_Authorization` cookie for `cook.harrisongrant.org`. Fetches to `/api` are same-origin, so the browser attaches that cookie on its own. The SPA does not read the cookie or copy it into a header. There is no Cloudflare service token in the container, and nginx does not mint one to reach Mealie.
+
+The allowlist is defense in depth for the proxy: a logged-in session, or a request that reaches nginx on the LAN, can only GET the routes v1 uses. It cannot create, edit, or delete recipes through this host, and it cannot reach last-made.
+
+Do not enable "cache everything" on `/api`. Do not inject Cloudflare scripts into the HTML. They would run on the origin that holds the Mealie token and would fight the CSP. Camera frames are not uploaded. A proxy log shows JSON and image GETs, not a stream of JPEGs.
 
 ## Accessibility and fallbacks
 
@@ -404,10 +490,10 @@ Every gesture has a control that works with the camera stopped. Targets are real
 | Scroll | Swipe up / down | wheel, drag the scrollbar | `ArrowUp` / `ArrowDown` scroll the focused pane; `J` / `K` too |
 | Previous / next step | Swipe right / left | Previous, Next | `ArrowLeft` / `ArrowRight`, or `P` / `N` |
 | Mark step done or undo | Thumb_Up hold marks done only | Mark done toggles | `Enter` or `C` toggles |
-| Check / uncheck ingredient | Pointing_Up checks the next open row | the row's checkbox | `X` toggles the focused row; `I` moves the ingredient focus |
+| Check ingredient | Pointing_Up, still, not during a swipe | the row's checkbox | `X` toggles the focused row; `I` moves focus; `Z` undoes the last gesture check |
 | Pause camera | Still fist | Pause | `Escape` |
 | Resume camera | none | Resume | `R` |
-| Search, settings, made-this | none | those buttons | `/` focuses search, `?` toggles the cheat sheet |
+| Search, settings | none | those buttons | `/` focuses search, `?` toggles the cheat sheet |
 
 The cheat sheet is a dialog, open the first time on this browser, then hidden until `?`. Focus is trapped inside it. `Escape` closes it when it is open, and pauses the camera when it is not.
 
@@ -429,16 +515,31 @@ Gesture logic is a pure function. CI never opens a camera.
 
 - Victory held 700ms arms; Victory dropped at 400ms does not.
 - A second Victory hold disarms.
-- Swipe left / right / up / down, including a diagonal that must be rejected.
+- Swipe left / right / up / down, including a diagonal that must be rejected, and a mostly vertical swipe with a small sideways drift that must scroll and must not change step.
+- Mirror direction. Landmarks are raw sensor coordinates. A wrist whose raw `x` moves from 0.40 to 0.62 (rightward on the sensor, leftward on the mirrored preview) emits next-step. The reverse emits previous-step. A fixture with `y` held at 0.55 and palm size 0.16.
 - A small hand wave (displacement 0.05) and a slow drift do not scroll.
+- Palm size 0.08 with a Victory hold is ignored. Palm size 0.16 in the lower frame is accepted. A wrist at `y = 0.10` is ignored.
+- Two hands, similar size, produce no action. Two detections where the lower hand is 1.8× the upper one keep the lower hand.
 - Thumb_Up held 600ms emits mark-done once, not twice, until the pose drops.
-- Pointing_Up emits check-ingredient.
+- Pointing_Up held still emits check-ingredient. Pointing_Up with the wrist moving, or inside a swipe window, does not.
 - Closed_Fist while the wrist is moving does not pause. A still fist for 900ms does.
 - Two hands in one frame produce no action.
 - Scores of 0.6 produce no hold.
 - An action during cooldown is dropped.
 
-Component tests (Testing Library) cover the cook view without a camera: next, previous, mark done, check ingredient, restore from a fake `localStorage`, and the keyboard map. A contract test feeds a recorded `RecipeOut` fixture through the render helpers so `display`, section titles, and `ingredientReferences` stay wired.
+Component tests (Testing Library) cover the cook view without a camera: next, previous, mark done, check ingredient, the Undo toast, restore from a fake `localStorage`, and the keyboard map.
+
+Recipe fixture, checked in, shaped like the yum library rather than copied verbatim:
+
+- A wings-shaped step: `title` `""`, `summary` `"Buttermilk Marinade"`, `text` containing `<p>…</p><img src="/api/media/recipes/00000000-0000-4000-8000-000000000001/assets/marinade.jpg">`, `ingredientReferences` `[]`. The heading render is the summary. The sanitizer keeps that image.
+- A sushi-shaped step: `title` set, `summary` also set. The heading render is the title.
+- A step whose `text` is a 469-character paragraph with no tags, used to assert the body scrolls and the Previous / Mark done / Next row stays outside the scroller.
+- An ingredient with `"title": null` and a non-empty `display`. It is a checkable row, not a header.
+- Every step's `ingredientReferences` is `[]`. The highlight code runs and adds no marker.
+
+Sanitizer cases on that fixture's image string, plus hostile strings: `src="https://evil.example/x.png"`, `src="//evil.example/x.png"`, `src="javascript:alert(1)"`, an `<img onerror=...>`, and a `<script>` are stripped. The `/api/media/...` image remains.
+
+nginx: a compose test with a stub upstream. `GET /api/recipes` and `GET /api/recipes/some-slug` and `GET /api/media/recipes/{uuid}/images/tiny-original.webp` and `GET /api/media/recipes/{uuid}/assets/marinade.jpg` are forwarded. `POST /api/recipes`, `PATCH /api/recipes/some-slug/last-made`, `GET /api/recipes/suggestions`, and `GET /api/households/self/recipes/some-slug` are 404 or 403 and do not hit the stub. The stub sees `Authorization` equal to the client's header and does not see `Cookie` or a token the test never sent. Curl the access log and confirm the line has no bearer token.
 
 Manual pass, once, on the kitchen laptop, Chrome first: arm, each gesture, wet-hand miss (should no-op), pause actually extinguishes the indicator LED, Firefox and Safari at least load the model. If Safari cannot compile the 1.4.0 Wasm (no nosimd build in that package), record it and only then consider pinning an older tasks-vision that still ships `vision_wasm_nosimd_*`.
 
@@ -446,27 +547,34 @@ nginx: a compose test with a stub upstream asserting `GET /api/recipes` is forwa
 
 ## Milestones
 
-1. **Proxy and recipes.** Vite app, Dockerfile, `MEALIE_UPSTREAM`, Settings token, recipe search, recipe read-only page. No camera. Proves same-origin calls against yum.
-2. **Cook view.** Layout and type scale above, local progress, every button and shortcut. Usable for a real dinner with the mouse.
-3. **Vision, dark-launched.** Wasm and the `.task` file baked into the image. Camera thumbnail, ring, live region. `interpret` covered by fixtures. Gestures logged and announced, not yet bound to cook actions, so a bad mapping cannot turn a page during dinner.
-4. **Bind gestures and ship the tunnel hostname.** Wire the mapping table. Chrome pass on the kitchen laptop. Access policy confirmed on the hostname. Firefox/Safari noted.
+1. **Proxy and recipes.** Vite app, Dockerfile, `MEALIE_UPSTREAM` pointed at the LAN Mealie, GET allowlist, Settings token, recipe search, recipe read-only page. No camera. Proves same-origin calls from a browser that has passed Access on `cook.harrisongrant.org`.
+2. **Cook view.** Layout and type scale above, sanitized step HTML, local progress, every button and shortcut, including the long-step scroller. Usable for a real dinner with the mouse.
+3. **Vision, dark-launched.** Wasm and the `.task` file baked into the image. Camera thumbnail, ring, live region. `interpret` covered by fixtures, including the mirrored swipe. Gestures are announced and not yet bound, so a bad mapping cannot turn a page during dinner. On the kitchen laptop, at his real distance: confirm swipe-left on the preview announces next step, tune the 0.10 palm threshold with his face in frame, and confirm a casual point at the screen does not announce an ingredient check. If that point does announce a check, drop Pointing_Up before milestone 4.
+4. **Bind gestures.** Wire the mapping table on Chrome. Firefox and Safari noted. Access is already the gate from milestone 1.
 
 Each milestone is a deployable image. Milestone 2 is already a cook client.
 
 ## Risks
 
-- **The lid camera looks at his face, not his hands.** The recognizer cannot see a hand that is below the frame. Placement is an open question.
-- **False actions while listening.** Thresholds and the arm pose are the mitigation. Milestone 3 exists so he can watch the chip before gestures change steps.
+- **Face in frame.** The lid camera looks at him. A hand on the cutting board is out of zone by design; he raises a hand toward the laptop to gesture. If the model labels his face as a second hand and the size test does not separate them, gestures go quiet. Milestone 3 is where that shows up.
+- **Pointing_Up while reading.** The still-hold, the toast, and the milestone 3 pass are the mitigation. The fallback is to drop the gesture.
+- **False actions while listening.** The arm pose and the swipe bars are the rest of the mitigation. Milestone 3 announces gestures before they change steps.
 - **Main-thread jank.** 12 fps cap and throttled React updates are the mitigation. A worker is the escape hatch, not the start.
 - **Safari / Firefox Wasm.** Primary target is Chrome. 1.4.0 does not ship a non-SIMD Wasm binary.
-- **Token at rest in `localStorage`, and in flight through Cloudflare.** Accepted for a one-person homelab; Access in front of the hostname is the part that is easy to forget.
-- **yum is not the demo.** Shapes were read from nightly demo OpenAPI plus the v3.33.0 source. A much older yum could still use a `data` pagination field or a `lastMade` property on the recipe itself.
-- **Section headers.** The header rule is inferred from the schema (`title` vs `display`), not from a yum recipe payload.
+- **Token at rest in `localStorage`, and in flight through Cloudflare.** Access is the login wall. The allowlist limits what this origin can ask Mealie to do. Cloudflare still sees the bearer header, because it terminates TLS.
+- **LAN bypass.** Access does not cover a direct request to the container's port. The allowlist does. Do not publish that port past the LAN.
+- **Section headers.** The header rule treats null `title` as empty. No yum recipe has a header row, so it is untested.
+- **Step HTML.** A sanitizer bug is a token leak. The fixture and the hostile-string tests are the check. DOMPurify stays a direct dependency with a pinned version.
 - **Model license and age.** The float16 file was last modified 2023-04-26 and is Google's published gesture model (Apache-2.0 package around it). Re-pin deliberately; do not float to "latest".
 
-## Open questions
+## Settled
 
-1. **Hostname and Access.** What hostname should the tunnel serve, and is Cloudflare Access (or another gate) already applied to homelab apps? The design assumes Access on this hostname, including `/api`.
-2. **Upstream URL.** From the app container, can Mealie be reached at an internal address (`http://mealie:9000` or similar), or only at `https://yum.harrisongrant.org`?
-3. **yum's version.** This doc matches demo nightly as of 2026-12-17 and the v3.33.0 tag (2026-12-12). If yum is older, the first implementation task is to diff `GET /api/recipes` and `GET /api/recipes/{slug}` against the tables above.
-4. **Camera placement.** Will this be the laptop lid pointed at a tilted screen, or a USB camera aimed at a spot beside the board where one hand can enter the frame? The gesture set assumes one hand is visible and the other can keep working.
+Harrison's answers, folded in above:
+
+- **Access.** Cloudflare Access on the whole hostname is the primary gate. His other tunnels are unprotected today; this app does not follow that pattern. The nginx GET allowlist stays as defense in depth. No service tokens.
+- **Hostname.** `cook.harrisongrant.org` on the existing Cloudflare Tunnel.
+- **Upstream.** The app and Mealie are different LAN machines. `MEALIE_UPSTREAM` is Mealie's LAN `http://<ip>:<port>`, not public yum. The host port is filled in at deploy.
+- **Camera.** Built-in lid webcam, facing him, about a meter away. Gesture zone is a raised hand.
+- **Last-made.** Out of v1. The app is read-only against Mealie.
+
+yum's version is settled too: v3.29.0, from `GET /api/app/about` on 2026-12-17.
