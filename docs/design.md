@@ -6,7 +6,7 @@ This is a decision doc. Alternatives are recorded only where the choice has a re
 
 ## Goals
 
-- Read a recipe from the laptop, about 1.5–2 ft from the lid webcam: one large step, a visible ingredient list, high contrast.
+- Read a recipe from about 1.5–2 ft: one large step, a visible ingredient list, high contrast. The camera may be the laptop lid or a webcam on the monitor.
 - Drive every cook action with one hand, and with the keyboard or mouse when the camera is wrong.
 - Talk to the existing Mealie through a same-origin `/api` on `https://cook.harrisongrant.org`, so the browser never needs CORS.
 - Keep camera frames inside the tab. The container never receives them.
@@ -18,7 +18,8 @@ This is a decision doc. Alternatives are recorded only where the choice has a re
 - Username/password login against Mealie, token refresh, or an account switcher. The gate in front of this app is Cloudflare Access, not a Mealie login.
 - Server-side inference, a custom-trained gesture model, or a second vision model.
 - Timers and countdowns. v3.29.0 steps have no duration field.
-- Any write to Mealie. Cook progress stays in the browser. See [Completion state](#completion-state).
+- Any write to Mealie. Cook progress stays in the browser, and losing it is acceptable. See [Completion state](#completion-state).
+- A database, Redis, Postgres, or a second container. One process serves the app.
 
 ## Future work
 
@@ -33,13 +34,14 @@ This is a decision doc. Alternatives are recorded only where the choice has a re
 | Vision | `@mediapipe/tasks-vision` `HandLandmarker` only, `VIDEO` mode, plus geometric rules on the landmarks. Not the canned gesture classes, and not a custom-trained model. |
 | Assets | Wasm and `hand_landmarker.task` are files in the image. Runtime loads them from this origin. |
 | Token | Long-lived Mealie API token, pasted in Settings, stored in `localStorage`. |
-| Cook progress | `localStorage` on this browser, keyed by Mealie user id and recipe id. |
+| Cook progress | `localStorage` only. Losing it is fine. Nothing important is written to Mealie in v1. |
 | Mealie writes | None. The app is read-only. Last-made is future work. |
 | Public URL | `https://cook.harrisongrant.org` on the existing Cloudflare Tunnel. Access login covers the whole hostname. |
 | Upstream | `MEALIE_UPSTREAM` is Mealie's LAN address, for example `http://<lan-ip>:9000`. The app container is a different machine. Not `https://yum.harrisongrant.org`. |
-| Camera | Built-in lid webcam, facing him, about 1.5–2 ft. His face stays in frame. The gesture hand is his right hand, about an eighth of the frame, over his chest or shoulder. |
-| Arming | Not settled. Proposed: no arm pose. A command is a pose held ~700ms after the hand comes into frame. See [Arming](#arming-not-settled). |
-| Camera pause | Proposed, not settled: a closed fist with the thumb tucked, held 900ms. Resume is a button. |
+| Camera | Lid webcam or a webcam on the monitor, about 1.5–2 ft, face in frame. Right hand, about an eighth of the frame. The mount changes where the hand enters, not the model or the size thresholds. |
+| Arming | Open palm held 700ms. Stays on until another open palm or 12s with no hand. Other poses do nothing until then. |
+| Camera pause | Closed fist, thumb tucked, held 1s, and only while armed. Resume is a button or `R`. |
+| Runtime | One container. nginx, because it is the small process that can serve the files and the GET allowlist. Limit 32M. No other services. |
 | Theme | Light, high contrast, plus a dark palette when `prefers-color-scheme: dark`. |
 
 ## User flows
@@ -48,17 +50,17 @@ This is a decision doc. Alternatives are recorded only where the choice has a re
 
 **Find a recipe.** Home is a search box and large cards. Typing is debounced (250ms) into `GET /api/recipes`. A card links to `/r/{slug}`.
 
-**Cook.** The cook view loads `GET /api/recipes/{slug}`, restores any local progress for that recipe id, and shows step 1 (or the saved step). He can cook with buttons alone. The camera starts only after he presses Start camera (or `R`). A pose counts after he holds it still for about 700ms. Whether that requires a separate arm pose is [not settled](#arming-not-settled).
+**Cook.** The cook view loads `GET /api/recipes/{slug}`, restores any local progress still in this browser, and shows step 1 (or the saved step). He can cook with buttons alone. The camera starts only after he presses Start camera (or `R`). He holds an open palm to arm. Until then the action poses do nothing.
 
-**Leave and come back.** Progress is written locally on each change. A reload returns to the same step, checks, and token. Closing the laptop lid stops the camera because the track dies with the page.
+**Leave and come back.** Progress is written locally on each change. A reload on the same browser returns to the same step and checks. Clearing site data, or another browser, drops them. That loss is accepted. v1 does not sync checks to Mealie.
 
-**Done cooking.** He leaves the page. Local checks remain until he clears them. v1 does not tell Mealie the recipe was made.
+**Done cooking.** He leaves the page. v1 does not tell Mealie the recipe was made.
 
-**Pause.** A still fist, or Escape, or the Pause button, stops the `MediaStreamTrack`. The LED should go off. The recipe stays on screen. Resume is the same button or `R`. There is no resume gesture, because the camera is off.
+**Pause.** While armed, a closed fist held about 1s, or Escape, or the Pause button, stops the `MediaStreamTrack`. The LED should go off. The recipe stays on screen. Resume is the same button or `R`, and he is not armed again until the next open palm. There is no resume gesture, because the camera is off.
 
 ## Cooking view
 
-Laptop on the counter, lid webcam about 1.5–2 ft from his face. The step is the page. Everything else is chrome.
+He sits about 1.5–2 ft from the camera, which is either the laptop lid or a webcam on the monitor. The step is the page. Everything else is chrome.
 
 ```
 +------------------------------------------------------------------+
@@ -199,13 +201,15 @@ Cook progress lives in `localStorage` under `gesture-mealie.progress.v1`:
 
 `userId` comes from `GET /api/users/self`, so two tokens on one browser do not share checks. Steps are stored by `recipeInstructions[].id`. A step with a null id uses `index:<n>` and can drift if the recipe is edited; that is acceptable for v1. On load, ids that are no longer on the recipe are dropped. A Clear progress button deletes that recipe's entry.
 
+This is not a database. There is no server copy. If the browser drops `localStorage`, the checks are gone, and that is an accepted loss. Anything that has to survive belongs in Mealie, and v1 does not write there.
+
 Why local, and why not the fields Mealie does have:
 
 - There is no per-step or per-ingredient completion API.
 - `extras` is a free-form object on the shared recipe. Writing checks there would publish them to the household and could overwrite keys other integrations stored. It also needs recipe write access.
 - `PATCH .../last-made` is one household timestamp. It cannot store "step 3 is done, garlic is checked", and v1 does not call it. See [Future work](#future-work).
 
-Gesture mark-done only moves forward. Undo for a step is the button, Enter, or `C`. The proposed ingredient check also only moves forward, and it shows a toast with Undo (and `Z`). A pose held a moment too long cannot wipe a check on its own.
+Gesture mark-done only moves forward. Undo for a step is the button, Enter, or `C`. A thumbs-up check also only moves forward, and it shows a toast with Undo (and `Z`). A pose held a moment too long cannot wipe a check on its own.
 
 ## Token storage
 
@@ -269,34 +273,50 @@ Classes for the right hand:
 | Scroll down | Index and middle extended, thumb/ring/pinky curled | Both fingers horizontal camera-right. Palm or back. |
 | Next step | Thumb extended, other four curled | Thumb horizontal camera-left. |
 | Previous step | Thumb extended, other four curled | Thumb horizontal camera-right. |
-| Pause (proposed) | All five curled | No extended digit. |
-| Check ingredient (proposed) | Thumb extended, other four curled | Thumb up, not horizontal. |
+| Arm / disarm | Index, middle, ring, and pinky all extended | Open palm. Not two fingers. |
+| Pause | All five curled, thumb tucked | No extended digit. |
+| Check ingredient | Thumb extended, other four curled | Thumb within 25° of straight up. |
 
 L versus a bare point: a point has the index up and the thumb curled. Mark-done requires the thumb extended and horizontal. If the thumb is only partly out, the frame is no class.
 
-### Arming, not settled
+Thumb angle, measured from the raw image's +x axis (camera-right), with up at 90°:
 
-**Flag for Harrison.** Scroll up is the two-finger pose, which is the old Victory shape, so Victory cannot mean "start listening."
+- Horizontal, next or previous: within 25° of 0° (camera-right) or of 180° (camera-left).
+- Thumbs up: within 25° of straight up, so 65° to 115°.
+- The bands between, 25° to 65° and 115° to 155°, are empty. A diagonal thumb is no command.
+- A thumb pointing down is no command.
 
-Proposal, which is what the rest of this doc assumes until he says otherwise: **no arm pose.** The cue in his recording is the hand entering from out of frame, holding still, then leaving. A class fires only after it has been the same class for about 700ms, with the wrist nearly still. Mark-done, next, and previous fire once per entry. He has to drop the hand or change pose before that class can fire again. Scroll up and scroll down, after the same 700ms, move the pane one increment (about a quarter of it) and then again every 400ms for as long as the pose holds. Breaking the pose or losing the hand stops the repeat on the next frame. There is no fling.
+Scroll up versus open palm: scroll up needs the ring and pinky curled and the index and middle up. An open palm needs the ring and pinky extended as well. Three fingers, or a wide hand that is not clearly one or the other, is no class.
 
-The other option, if hold-to-confirm false-fires while he cooks: an arm pose that is none of the five. The only comfortable candidate left is an open palm held 700ms, and an open palm is what a relaxed hand looks like, so it is a weak arm. He should pick one. Do not treat this as decided.
+### Arming
 
-### Poses he did not record
+He holds an **open palm** for 700ms to arm. The hand entering the frame is not the cue. The five action poses, thumbs up, and the closed fist do nothing until the session is armed.
 
-**Flag for Harrison.** The clip has no ingredient check and no pause.
+Armed lasts until he holds the open palm for another 700ms, or until no hand has been in view for 12 seconds. An action pose does not disarm. Losing the hand in the middle of a hold cancels that hold. The 12-second clock starts only when the hand is gone.
 
-- **Pause:** closed fist, thumb tucked, held 900ms, then `track.stop()`. This is not next or previous, because those stick the thumb out, and it is not the L, because the index is curled. Resume stays a button or `R`.
-- **Check the next ingredient:** thumb extended straight up, the other four curled, held 700ms. The thumb is vertical, so it is not next or previous. The index is curled, so it is not mark-done. Same undo toast as before: the ingredient name, an Undo button, and `Z`, for about 8 seconds. Skips section headers. No-op when none remain.
+On screen:
 
-If either pose feels wrong, the buttons and keys still do the job, and that gesture is dropped.
+- Not armed: gray thumbnail border, and the chip says "Hold an open palm". Other poses may show a dim name. They do not start a ring and they do not act.
+- Palm charging: amber progress ring, whether that hold will arm or disarm.
+- Armed: green border and the word "Listening". An action pose then fills the ring and, at 700ms (1s for the fist), runs.
+
+After a pause, resume turns the camera on into the not-armed state. He holds the open palm again.
+
+Mark-done, next, and previous fire once per entry, and only while armed. He has to drop the pose before that class can fire again. Scroll up and scroll down, after 700ms, move the pane one increment (about a quarter of it) and then again every 400ms while the pose holds and the session stays armed. Breaking the pose stops the repeat on the next frame. There is no fling.
+
+### Ingredient check and pause
+
+These two were not in the sample clip. He has approved the shapes.
+
+- **Check the next ingredient:** thumbs up, thumb within 25° of vertical, the other four curled, held 700ms, only while armed. Toast for about 8 seconds with the ingredient name, an Undo button, and `Z`. Skips section headers. No-op when none remain.
+- **Pause:** closed fist, thumb tucked, held 1 second, only while armed, then `track.stop()`. The thumb is not extended, so this is not next or previous. Resume is the button or `R`.
 
 ### Pipeline
 
 1. `getUserMedia` with `audio: false`, ideal 640×480, `facingMode: "user"`. The end-to-end test uses the fixture video as the frame source instead. See [Testing](#testing).
 2. On `requestVideoFrameCallback`, run `detectForVideo(video, timestampMs)` when at least 80ms have passed (~12 fps).
 3. If inference took over 50ms, back off to 125ms until a few fast frames return.
-4. Gesture zone, matched to this clip rather than to a one-meter reach. His face stays in frame. The useful hand is the right hand held up over the chest or lower face, large in the frame (about an eighth of it at 1.5–2 ft). Palm size is wrist (landmark 0) to middle-finger MCP (landmark 9), normalized. On this recording that length should land around 0.08–0.14. Ignore a hand under 0.06, which is a background hand, not this pose. Do not reject a wrist for being high in the frame: in the clip the hand sits in front of his chest and chin. `numHands` is 2. If two hands come back, keep the larger one when its palm is at least 1.8× the other. Otherwise drop the frame. Two real hands are not a command. v1 then requires the kept hand's handedness to be Right.
+4. Gesture zone. Distance and size stay as measured on the clip, whether the camera is the lid or a webcam on the monitor: about 1.5–2 ft, face in frame, right hand about an eighth of the frame. The mount only changes where that hand enters. The sample was the lid, with the hand on camera-left over his chest. A monitor camera may see it enter from another edge. The classifier does not key off that edge. Palm size is wrist (landmark 0) to middle-finger MCP (landmark 9), normalized. On this recording that length should land around 0.08–0.14. Ignore a hand under 0.06. Do not reject a wrist for being high in the frame. `numHands` is 2. If two hands come back, keep the larger one when its palm is at least 1.8× the other. Otherwise drop the frame. Two real hands are not a command. v1 then requires the kept hand's handedness to be Right.
 5. Run the geometric classifier. Update the thumbnail label at most 8 times a second. Dispatch a cook action only when the hold rules above say so.
 
 Those size numbers are the starting point from this one clip. Milestone 3 checks them against the extracted landmarks and against him at the laptop.
@@ -335,14 +355,15 @@ The image build copies `node_modules/@mediapipe/tasks-vision/wasm` to `/mediapip
 
 | Action | Pose | Gate |
 | --- | --- | --- |
-| Scroll up | Index and middle up, slightly apart | Held 700ms, then one increment every 400ms while it holds. Scrolls the step body if it overflows, otherwise the ingredient list. Stops at the end. |
-| Scroll down | Index and middle horizontal, camera-right | Same hold and repeat as scroll up. |
-| Next step | Fist, thumb horizontal camera-left | Held 700ms, once. Does not wrap. |
-| Previous step | Fist, thumb horizontal camera-right | Held 700ms, once. Does not wrap. |
-| Mark this step done | L: index up, thumb horizontal, other fingers curled | Held 700ms, once. No-op if the step is already done. On the fixture the thumb is camera-left. |
-| Check next ingredient | Proposed: thumb straight up, other fingers curled | Held 700ms, once. Toast with Undo. Not in the clip. [Flagged](#poses-he-did-not-record). |
-| Pause camera | Proposed: closed fist, thumb tucked | Held 900ms. Not in the clip. [Flagged](#poses-he-did-not-record). |
-| Resume camera | Button or `R` | The track is stopped. |
+| Arm or disarm | Open palm: index, middle, ring, and pinky extended | Held 700ms. Arms from idle. Disarms if already listening. Not scroll up. |
+| Scroll up | Index and middle up, ring and pinky curled | Armed. Held 700ms, then one increment every 400ms. Scrolls the step body if it overflows, otherwise the ingredient list. Stops at the end. |
+| Scroll down | Index and middle horizontal, camera-right | Armed. Same hold and repeat as scroll up. |
+| Next step | Fist, thumb within 25° of camera-left | Armed. Held 700ms, once. Does not wrap. |
+| Previous step | Fist, thumb within 25° of camera-right | Armed. Held 700ms, once. Does not wrap. |
+| Mark this step done | L: index up, thumb horizontal, other fingers curled | Armed. Held 700ms, once. No-op if already done. On the fixture the thumb is camera-left. |
+| Check next ingredient | Thumbs up: thumb within 25° of straight up, other fingers curled | Armed. Held 700ms, once. Toast with Undo. |
+| Pause camera | Closed fist, thumb tucked | Armed. Held 1s. Stops the track. |
+| Resume camera | Button or `R` | The track is stopped. Comes back not armed. |
 
 There is no swipe path. Scroll up versus scroll down is which way the two fingers point. Next versus previous is which way the thumb points. A sloppy motion does not change the command.
 
@@ -350,25 +371,27 @@ Kitchen conditions from the clip: dim purple light, fairy lights in the backgrou
 
 ### State machine
 
-This is the no-arm proposal. If he chooses an arm pose, add an Armed state in front of Holding.
-
 ```mermaid
 stateDiagram-v2
   [*] --> Off
   Off --> Loading: Resume button or R
   Loading --> Idle: stream and model ready
   Loading --> Off: denied, or model failed
-  Idle --> Holding: a known pose, hand was absent or different
-  Holding --> Idle: pose lost before 700ms
-  Holding --> Fired: held 700ms, not a scroll
-  Fired --> Idle: pose must change before it can fire again
+  Idle --> Arming: open palm
+  Arming --> Idle: palm lost
+  Arming --> Listening: held 700ms
+  Listening --> Idle: open palm held 700ms
+  Listening --> Idle: no hand for 12s
+  Listening --> Holding: an action pose
+  Holding --> Listening: pose lost before the hold completes
+  Holding --> Fired: held 700ms, not a scroll or a fist
+  Fired --> Listening: pose must change before it can fire again
   Holding --> Repeating: scroll pose held 700ms
   Repeating --> Repeating: same scroll pose, every 400ms
-  Repeating --> Idle: pose lost
-  Idle --> Stopping: proposed closed fist
-  Repeating --> Stopping: proposed closed fist
-  Stopping --> Off: fist held 900ms
-  Stopping --> Idle: fist lost early
+  Repeating --> Listening: pose lost
+  Listening --> Stopping: closed fist
+  Stopping --> Off: fist held 1s
+  Stopping --> Listening: fist lost early
 ```
 
 ## State management
@@ -391,7 +414,11 @@ Gesture thresholds live in a plain module (`gestures/interpret.ts`) with no Reac
 
 ## Docker and nginx
 
-One container, on a different LAN machine from Mealie. Multi-stage build: Node 22 compiles the Vite app, the Wasm directory and the pinned `.task` file land in `dist/mediapipe/`, then `nginx:1.27-alpine` serves `dist`. The official image's `/etc/nginx/templates/*.template` envsubst writes the upstream at start.
+One container, on a different LAN machine from Mealie, on a host that is already short of RAM. Compose has this service and nothing else. No Redis, no Postgres, no volume. Cook progress is browser storage and may disappear.
+
+nginx stays. Cloudflare Tunnel is how `cook.harrisongrant.org` is reached, and it does not replace the origin. A tunnel route that sent `/api` straight to the LAN Mealie would forward every method and every Mealie path. The GET allowlist has to live on the origin. A small Node server in the image could do that allowlist, and its idle footprint is larger than nginx on a machine that is already tight. `nginx:1.27-alpine` is the process that serves the static files and the allowlisted proxy. The limit is **32M**.
+
+Multi-stage build: Node 22 compiles the Vite app, the Wasm directory and the pinned `.task` file land in `dist/mediapipe/`, then the nginx image serves `dist`. The official image's `/etc/nginx/templates/*.template` envsubst writes the upstream at start. Node is not in the runtime image.
 
 `MEALIE_UPSTREAM` is Mealie's LAN address: scheme, host, and port, no path. The app container cannot use a Docker network name for Mealie. Example: `http://<lan-ip>:9000`. The port is whatever that machine publishes (Mealie's container listens on 9000; the host mapping may differ). Do not set this to `https://yum.harrisongrant.org`. That name is the public Mealie site and may get its own Access policy later. This proxy would then need a Cloudflare service token, which v1 does not use.
 
@@ -497,7 +524,7 @@ sequenceDiagram
   Mealie-->>Browser: JSON, via Nginx and Access
 ```
 
-Compose is a single service, `restart: unless-stopped`, `MEALIE_UPSTREAM` set in the environment. No volume. Memory limit around 128M is enough for nginx plus static files.
+Compose is that one service, `restart: unless-stopped`, `MEALIE_UPSTREAM` set in the environment, `mem_limit: 32m`. cloudflared is already running on the homelab. It is not a second service in this compose file.
 
 Security headers on every response: `Content-Security-Policy` as in the token section (`img-src 'self' blob:`, `media-src 'self' blob:`, `worker-src 'self' blob:`, `form-action 'self'`, `base-uri 'self'`), `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Permissions-Policy: camera=(self)`.
 
@@ -517,11 +544,12 @@ Every gesture has a control that works with the camera stopped. Targets are real
 
 | Action | Gesture | Pointer | Keyboard |
 | --- | --- | --- | --- |
-| Scroll up / down | Two fingers up / two fingers sideways | wheel, drag the scrollbar | `ArrowUp` / `ArrowDown` scroll the focused pane; `J` / `K` too |
-| Previous / next step | Thumb to camera-right / camera-left, fist | Previous, Next | `ArrowLeft` / `ArrowRight`, or `P` / `N` |
-| Mark step done or undo | L hold marks done only | Mark done toggles | `Enter` or `C` toggles |
-| Check ingredient | Proposed thumb-up | the row's checkbox | `X` toggles the focused row; `I` moves focus; `Z` undoes the last gesture check |
-| Pause camera | Proposed closed fist | Pause | `Escape` |
+| Arm / disarm | Open palm, 700ms | not required for cooking | the buttons work while disarmed |
+| Scroll up / down | Two fingers up / two fingers sideways, while armed | wheel, drag the scrollbar | `ArrowUp` / `ArrowDown` scroll the focused pane; `J` / `K` too |
+| Previous / next step | Thumb to camera-right / camera-left, fist, while armed | Previous, Next | `ArrowLeft` / `ArrowRight`, or `P` / `N` |
+| Mark step done or undo | L hold marks done only, while armed | Mark done toggles | `Enter` or `C` toggles |
+| Check ingredient | Thumbs up, while armed | the row's checkbox | `X` toggles the focused row; `I` moves focus; `Z` undoes the last gesture check |
+| Pause camera | Closed fist about 1s, while armed | Pause | `Escape` |
 | Resume camera | none | Resume | `R` |
 | Search, settings | none | those buttons | `/` focuses search, `?` toggles the cheat sheet |
 
@@ -544,7 +572,7 @@ Gesture logic is a pure function. CI does not open a camera. It does play `fixtu
 Two layers on that file:
 
 1. **Offline landmarks.** A test runs `HandLandmarker` in `VIDEO` mode over every frame (or every third frame at 30 fps) and writes `{ tMs, landmarks, handedness, worldLandmarks }` JSON. `interpret` on that series must become stable inside each window in the table above (mark-done, scroll-up, scroll-down, next, previous) and must emit no command in the gaps where the hand is out of frame. Mark-done must not classify as next-step. Scroll-up must not classify as mark-done. The thumb vector on the mark-done window points camera-left. The thumb vector on previous-step points camera-right.
-2. **End to end.** The cook view is mounted with the camera source set to that video element (`src` pointed at the mp4, then `detectForVideo` on its frames) instead of `getUserMedia`. Playing it announces the five commands in order and does not announce a command while the hand is gone. This is the MVP test. A synthetic landmark fixture still covers the edges the clip does not: palm size under 0.06 ignored, two similar hands dropped, the larger of two hands kept when it is 1.8× the other, a left hand ignored, thumb-up (proposed ingredient check) distinct from a horizontal thumb, a tucked-thumb fist (proposed pause) distinct from next-step, and a scroll pose that repeats on the 400ms cadence and stops when the pose breaks.
+2. **End to end.** The cook view is mounted with the camera source set to that video element (`src` pointed at the mp4, then `detectForVideo` on its frames) instead of `getUserMedia`. The five poses in the file are recognized. They do not act until an open-palm arm is injected or the test arms the session. This is the MVP test. Synthetic landmarks cover what the clip does not: an open palm arms and a second one disarms; two fingers up does not arm; a palm with the ring and pinky extended does not scroll; a thumb at 40° from horizontal is no command; a thumb at 80° checks an ingredient; a tucked-thumb fist held 1s pauses and a thumb stuck out does not; palm size under 0.06 is ignored; two similar hands are dropped; a left hand is ignored; a scroll pose repeats every 400ms and stops when the pose breaks; 12s with no hand disarms.
 
 Component tests (Testing Library) cover the cook view without a camera: next, previous, mark done, check ingredient, the Undo toast, restore from a fake `localStorage`, and the keyboard map.
 
@@ -560,30 +588,30 @@ Sanitizer cases on that fixture's image string, plus hostile strings: `src="http
 
 nginx: a compose test with a stub upstream. `GET /api/recipes` and `GET /api/recipes/some-slug` and `GET /api/media/recipes/{uuid}/images/tiny-original.webp` and `GET /api/media/recipes/{uuid}/assets/marinade.jpg` are forwarded. `POST /api/recipes`, `PATCH /api/recipes/some-slug/last-made`, `GET /api/recipes/suggestions`, and `GET /api/households/self/recipes/some-slug` are 404 or 403 and do not hit the stub. The stub sees `Authorization` equal to the client's header and does not see `Cookie` or a token the test never sent. Curl the access log and confirm the line has no bearer token.
 
-Manual pass, once, on the kitchen laptop, Chrome first: each of the five poses from the clip, a wet-hand miss (no-op), and the proposed fist pause actually extinguishing the indicator LED if he accepts that pose. Firefox and Safari at least load the model. If Safari cannot compile the 1.4.0 Wasm (no nosimd build in that package), record it and only then consider pinning an older tasks-vision that still ships `vision_wasm_nosimd_*`.
+Manual pass, once, on the kitchen laptop, Chrome first: open palm arms, each of the five poses acts only after that, thumbs up checks an ingredient, and the closed fist extinguishes the indicator LED. A wet-hand miss does nothing. Firefox and Safari at least load the model. If Safari cannot compile the 1.4.0 Wasm (no nosimd build in that package), record it and only then consider pinning an older tasks-vision that still ships `vision_wasm_nosimd_*`.
 
 ## Milestones
 
 1. **Proxy and recipes.** Vite app, Dockerfile, `MEALIE_UPSTREAM` pointed at the LAN Mealie, GET allowlist, Settings token, recipe search, recipe read-only page. No camera. Proves same-origin calls from a browser that has passed Access on `cook.harrisongrant.org`.
 2. **Cook view.** Layout and type scale above, sanitized step HTML, local progress, every button and shortcut, including the long-step scroller. Usable for a real dinner with the mouse.
-3. **Vision, dark-launched.** Wasm and `hand_landmarker.task` baked into the image. Camera thumbnail, ring, live region. Offline landmarks and the end-to-end playback of `fixtures/test/gestures_sample_00a4.mp4` are green. Gestures are announced and not yet bound. On the laptop, at the same distance as the clip, confirm the five poses announce the five names, and tune the 0.06 palm floor if his hand is smaller or larger than the file. The proposed thumb-up and closed fist are tried here. If he rejects one, it is not bound in milestone 4.
+3. **Vision, dark-launched.** Wasm and `hand_landmarker.task` baked into the image. Camera thumbnail, ring, live region. Offline landmarks and playback of `fixtures/test/gestures_sample_00a4.mp4` are green. Gestures are announced and not yet bound. On the laptop, at the same distance as the clip, confirm open palm arms, the five poses name the five actions only while armed, thumbs up and the closed fist read correctly, and a two-finger pose does not arm. Tune the 0.06 palm floor if his hand is smaller or larger than the file. The mount (lid or monitor) is noted. It does not change the thresholds.
 4. **Bind gestures.** Wire the mapping table on Chrome. Firefox and Safari noted. Access is already the gate from milestone 1.
 
 Each milestone is a deployable image. Milestone 2 is already a cook client.
 
 ## Risks
 
-- **Face in frame, hand over the chest.** The lid camera looks at him from 1.5–2 ft, and the hand he gestures with sits in front of his shirt, not down at the counter. If the model labels his face as a second hand and the size test does not separate them, gestures go quiet. Milestone 3 is where that shows up.
+- **Face in frame.** At 1.5–2 ft his face stays visible, lid or monitor mount. If the model labels the face as a second hand and the size test does not separate them, gestures go quiet. Milestone 3 is where that shows up.
 - **L versus a point, and L versus next-step.** On the clip those pairs share a finger or a thumb direction. The rules split them. If the extracted landmarks do not, the mapping changes before anything is bound.
 - **Dim purple light.** The fixture is the lighting the first test has to survive. A miss is acceptable. A wrong class is not.
-- **Arming is not chosen yet.** The no-arm proposal can false-fire if a pose settles by accident. Milestone 3 announces without binding, which is the mitigation until he picks.
+- **Open palm versus two fingers.** Scroll up is the narrow V. Arming is the full palm. The finger-count rule is the split. A sloppy shape in between is no class.
 - **Main-thread jank.** 12 fps cap and throttled React updates are the mitigation. A worker is the escape hatch, not the start.
 - **Safari / Firefox Wasm.** Primary target is Chrome. 1.4.0 does not ship a non-SIMD Wasm binary.
 - **Token at rest in `localStorage`, and in flight through Cloudflare.** Access is the login wall. The allowlist limits what this origin can ask Mealie to do. Cloudflare still sees the bearer header, because it terminates TLS.
 - **LAN bypass.** Access does not cover a direct request to the container's port. The allowlist does. Do not publish that port past the LAN.
 - **Section headers.** The header rule treats null `title` as empty. No yum recipe has a header row, so it is untested.
 - **Step HTML.** A sanitizer bug is a token leak. The fixture and the hostile-string tests are the check. DOMPurify stays a direct dependency with a pinned version.
-- **Model license and age.** The float16 file was last modified 2023-04-26 and is Google's published gesture model (Apache-2.0 package around it). Re-pin deliberately; do not float to "latest".
+- **Model license and age.** The float16 hand landmarker was last modified 2023-04-26 (Apache-2.0 package around it). Re-pin deliberately; do not float to "latest".
 
 ## Settled
 
@@ -592,13 +620,10 @@ Harrison's answers, folded in above:
 - **Access.** Cloudflare Access on the whole hostname is the primary gate. His other tunnels are unprotected today; this app does not follow that pattern. The nginx GET allowlist stays as defense in depth. No service tokens.
 - **Hostname.** `cook.harrisongrant.org` on the existing Cloudflare Tunnel.
 - **Upstream.** The app and Mealie are different LAN machines. `MEALIE_UPSTREAM` is Mealie's LAN `http://<ip>:<port>`, not public yum. The host port is filled in at deploy.
-- **Camera.** Built-in lid webcam, facing him. The gesture clip revises the distance: about 1.5–2 ft, face in frame, right hand about an eighth of the frame over his chest. That replaces the earlier one-meter reach.
+- **Camera.** Lid or a webcam on the monitor. The clip's distance stands: about 1.5–2 ft, face in frame, right hand about an eighth of the frame. The mount only changes where the hand enters.
+- **Gestures.** Open palm arms and disarms. The five sample poses plus thumbs up and a closed fist act only while armed. Last-made stays out. The app is read-only.
+- **Runtime.** One nginx container, 32M, no database. Losing local cook progress is acceptable.
 
-## Still open
-
-- **Arming.** No arm pose, with hold-to-confirm, is the proposal. An open-palm arm is the alternative. He has not picked. See [Arming](#arming-not-settled).
-- **Ingredient check and pause.** Proposed as thumb-up and a tucked-thumb fist. Not in the clip. See [Poses he did not record](#poses-he-did-not-record).
-- **L thumb direction.** He described the checkmark thumb as his left (camera-right). The frames show camera-left. The fixture follows the frames. He can correct that label if the verbal version is the pose he wants.
-- **Last-made.** Out of v1. The app is read-only against Mealie.
+The L thumb on the sample points camera-left. He had described camera-right. The fixture follows the frames.
 
 yum's version is settled too: v3.29.0, from `GET /api/app/about` on 2026-12-17.
