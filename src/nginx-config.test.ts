@@ -12,8 +12,9 @@ describe("origin allowlist", () => {
     expect(nginx).toContain("location = /api/users/self");
     expect(nginx).toContain("location = /api/recipes");
     expect(nginx).toContain("location ~ ^/api/recipes/[^/]+$");
-    expect(nginx).toContain("images/(original|min-original|tiny-original)");
-    expect(nginx).toContain("assets/[^/]+$");
+    expect(nginx).toContain('location ~ "^/api/media/recipes/[0-9a-fA-F-]{36}/images/(original|min-original|tiny-original)\\\\.webp$"');
+    expect(nginx).toContain('location ~ "^/api/media/recipes/[0-9a-fA-F-]{36}/assets/[^/]+$"');
+    expect(nginx).not.toMatch(/location ~ \^\/api\/media\/recipes\/\[0-9a-fA-F-\]\{36\}/);
     expect(nginx).toContain("suggestions|exports|timeline|bulk-actions|create|shared|test-scrape-url");
     expect(nginx).toContain("location /api/");
     expect(nginx).toContain("return 404");

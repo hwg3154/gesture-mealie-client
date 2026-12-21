@@ -30,13 +30,13 @@ server {
     include /etc/nginx/snippets/mealie-proxy.conf;
   }
 
-  location ~ ^/api/media/recipes/[0-9a-fA-F-]{36}/images/(original|min-original|tiny-original)\.webp$ {
+  location ~ "^/api/media/recipes/[0-9a-fA-F-]{36}/images/(original|min-original|tiny-original)\\.webp$" {
     limit_except GET { deny all; }
     proxy_pass ${MEALIE_UPSTREAM};
     include /etc/nginx/snippets/mealie-proxy.conf;
   }
 
-  location ~ ^/api/media/recipes/[0-9a-fA-F-]{36}/assets/[^/]+$ {
+  location ~ "^/api/media/recipes/[0-9a-fA-F-]{36}/assets/[^/]+$" {
     limit_except GET { deny all; }
     proxy_pass ${MEALIE_UPSTREAM};
     include /etc/nginx/snippets/mealie-proxy.conf;
