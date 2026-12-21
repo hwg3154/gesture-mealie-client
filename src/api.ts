@@ -67,6 +67,8 @@ export function isMockMode(): boolean {
   return import.meta.env.MODE === "mock";
 }
 
+const ANSWER_MS = 8000;
+
 export async function api<T>(path: string, init?: { token?: string | null }): Promise<T> {
   const explicit = init !== undefined && "token" in init;
   const token = explicit ? init.token : getToken();
@@ -75,15 +77,23 @@ export async function api<T>(path: string, init?: { token?: string | null }): Pr
     "Accept-Language": "en-US",
   };
   if (token) headers.Authorization = `Bearer ${token}`;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), ANSWER_MS);
   let response: Response;
   try {
-    response = await fetch(path, { headers });
+    response = await fetch(path, { headers, signal: controller.signal });
   } catch {
-    throw new ApiError(0, "Could not reach Mealie.");
+    throw new ApiError(0, "Mealie did not answer.");
+  } finally {
+    window.clearTimeout(timer);
   }
   if (response.status === 401 && !explicit) onUnauthorized();
   if (!response.ok) {
-    throw new ApiError(response.status, response.status === 401 ? "Mealie rejected that token." : `Request failed (${response.status}).`);
+    const silent = response.status === 502 || response.status === 504;
+    throw new ApiError(
+      response.status,
+      response.status === 401 ? "Mealie rejected that token." : silent ? "Mealie did not answer." : `Request failed (${response.status}).`,
+    );
   }
   return (await response.json()) as T;
 }

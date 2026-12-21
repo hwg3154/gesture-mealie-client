@@ -497,6 +497,8 @@ server {
 
 ```nginx
 proxy_http_version 1.1;
+proxy_connect_timeout 5s;
+proxy_read_timeout 5s;
 proxy_set_header Host $proxy_host;
 proxy_set_header Authorization $http_authorization;
 proxy_set_header Cookie "";

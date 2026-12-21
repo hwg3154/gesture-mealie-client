@@ -22,7 +22,10 @@ describe("origin allowlist", () => {
     expect(nginx).not.toContain("last-made");
     expect(proxy).toContain("proxy_set_header Authorization $http_authorization;");
     expect(proxy).toContain('proxy_set_header Cookie "";');
+    expect(proxy).toContain("proxy_connect_timeout 5s;");
+    expect(proxy).toContain("proxy_read_timeout 5s;");
     expect(proxy).not.toMatch(/Bearer /);
+    expect(proxy).not.toMatch(/access_log|log_format/);
   });
 
   it("does not upload camera frames", () => {
