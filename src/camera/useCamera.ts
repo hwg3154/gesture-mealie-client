@@ -2,7 +2,7 @@ import { useCallback, useRef, useState, type RefObject } from "react";
 import { calmFrame, GESTURE_LABELS, readFrame, type FrameRead, type GestureName, type Landmark } from "../gestures/interpret";
 import { initialSession, stepSession, type SessionEvent, type SessionState } from "../gestures/session";
 import { isMockMode } from "../api";
-import { handsFromResult, loadHandLandmarker } from "./landmarker";
+import { handsFromResult, loadHandLandmarker, useCpuLandmarker } from "./landmarker";
 
 export type CameraPhase = "off" | "starting" | "live" | "paused";
 
@@ -87,7 +87,8 @@ export function useCamera(
     sessionRef.current = initialSession();
     setSnap({ ...INITIAL, phase: "starting" });
     try {
-      const landmarker = await loadHandLandmarker();
+      let landmarker = await loadHandLandmarker();
+      let usingCpu = Boolean(navigator.webdriver);
       if (my !== generation.current) return;
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
@@ -148,6 +149,7 @@ export function useCamera(
 
       let sawFrame = false;
       let polling = false;
+      let busy = false;
       const schedule = () => {
         if (my !== generation.current || polling) return;
         if (typeof video.requestVideoFrameCallback === "function") {
@@ -156,8 +158,11 @@ export function useCamera(
           window.setTimeout(() => onFrame(), 80);
         }
       };
-      const onFrame = (metadata?: VideoFrameCallbackMetadata) => {
-          if (my !== generation.current) return;
+      const onFrame = async (metadata?: VideoFrameCallbackMetadata) => {
+          if (my !== generation.current || busy) return;
+          busy = true;
+          let stop = false;
+          try {
           sawFrame = true;
           const mediaMs = (metadata?.mediaTime ?? video.currentTime) * 1000;
           const now = performance.now();
@@ -166,9 +171,22 @@ export function useCamera(
           if (video.readyState >= 2 && video.videoWidth > 0) {
             modelClock = Math.max(modelClock + 1, now);
             const started = performance.now();
+            let result;
             try {
-              const result = landmarker.detectForVideo(video, modelClock);
-              const elapsed = performance.now() - started;
+              result = landmarker.detectForVideo(video, modelClock);
+            } catch (error) {
+              if (usingCpu) throw error;
+              usingCpu = true;
+              try {
+                landmarker.close();
+              } catch {
+                // The broken GPU graph may already be closed.
+              }
+              landmarker = await useCpuLandmarker();
+              modelClock = Math.max(modelClock + 1, performance.now());
+              result = landmarker.detectForVideo(video, modelClock);
+            }
+            const elapsed = performance.now() - started;
               if (elapsed > 50) {
                 interval = 125;
                 fast = 0;
@@ -177,7 +195,6 @@ export function useCamera(
               const decide = lastDecisionMedia < 0 || mediaMs - lastDecisionMedia >= interval;
               if (!decide) {
                 draw(raw.kind === "pose" ? raw.landmarks : null);
-                schedule();
                 return;
               }
               const gap = mediaMs - lastDecisionMedia;
@@ -204,6 +221,7 @@ export function useCamera(
                 onEventRef.current(event);
               }
               if (paused) {
+                stop = true;
                 halt("paused");
                 return;
               }
@@ -229,20 +247,20 @@ export function useCamera(
                 lastUi = performance.now();
                 setSnap((current) => (current.phase === "live" ? { ...current, phase: "live", error: null, ...view, hold: lastHold } : current));
               }
-            } catch {
-              // A detector exception is not "no hand". Keep the preview up and say so.
-              setSnap((current) =>
-                current.phase === "live"
-                  ? { ...current, chip: "Hand detector failed", label: "Hand detector failed", score: null, hold: 0 }
-                  : current,
-              );
-            }
           } else if (performance.now() - lastUi >= 125) {
             lastUi = performance.now();
             const view = describe(lastRead, sessionRef.current);
             setSnap((current) => (current.phase === "live" ? { ...current, ...view, hold: lastHold } : current));
           }
-          schedule();
+          } catch (error) {
+            console.error("hand-detector", error instanceof Error ? error.message : error);
+            setSnap((current) =>
+              current.phase === "live" ? { ...current, label: "Hand detector failed", score: null, hold: 0 } : current,
+            );
+          } finally {
+            busy = false;
+            if (!stop) schedule();
+          }
       };
       schedule();
       window.setTimeout(() => {
