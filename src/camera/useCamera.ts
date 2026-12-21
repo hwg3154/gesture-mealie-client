@@ -146,15 +146,24 @@ export function useCamera(
         }
       };
 
-      const tick = () => {
-        if (my !== generation.current) return;
-        video.requestVideoFrameCallback((_now, metadata) => {
+      let sawFrame = false;
+      let polling = false;
+      const schedule = () => {
+        if (my !== generation.current || polling) return;
+        if (typeof video.requestVideoFrameCallback === "function") {
+          video.requestVideoFrameCallback((_now, metadata) => onFrame(metadata));
+        } else {
+          window.setTimeout(() => onFrame(), 80);
+        }
+      };
+      const onFrame = (metadata?: VideoFrameCallbackMetadata) => {
           if (my !== generation.current) return;
-          const mediaMs = metadata.mediaTime * 1000;
+          sawFrame = true;
+          const mediaMs = (metadata?.mediaTime ?? video.currentTime) * 1000;
           const now = performance.now();
           // Track on every delivered frame so the landmarker follows the hand between
           // decisions. The hold clock still steps on the 80/125ms budget below.
-          if (video.readyState >= 2) {
+          if (video.readyState >= 2 && video.videoWidth > 0) {
             modelClock = Math.max(modelClock + 1, now);
             const started = performance.now();
             try {
@@ -168,7 +177,7 @@ export function useCamera(
               const decide = lastDecisionMedia < 0 || mediaMs - lastDecisionMedia >= interval;
               if (!decide) {
                 draw(raw.kind === "pose" ? raw.landmarks : null);
-                tick();
+                schedule();
                 return;
               }
               const gap = mediaMs - lastDecisionMedia;
@@ -221,17 +230,32 @@ export function useCamera(
                 setSnap((current) => (current.phase === "live" ? { ...current, phase: "live", error: null, ...view, hold: lastHold } : current));
               }
             } catch {
-              // A backwards timestamp or a dropped frame is not a command.
+              // A detector exception is not "no hand". Keep the preview up and say so.
+              setSnap((current) =>
+                current.phase === "live"
+                  ? { ...current, chip: "Hand detector failed", label: "Hand detector failed", score: null, hold: 0 }
+                  : current,
+              );
             }
           } else if (performance.now() - lastUi >= 125) {
             lastUi = performance.now();
             const view = describe(lastRead, sessionRef.current);
             setSnap((current) => (current.phase === "live" ? { ...current, ...view, hold: lastHold } : current));
           }
-          tick();
-        });
+          schedule();
       };
-      tick();
+      schedule();
+      window.setTimeout(() => {
+        if (my !== generation.current || sawFrame) return;
+        // The preview can be live while requestVideoFrameCallback never fires.
+        polling = true;
+        const poll = () => {
+          if (my !== generation.current) return;
+          onFrame();
+          window.setTimeout(poll, 80);
+        };
+        poll();
+      }, 500);
     } catch (error) {
       if (my !== generation.current) return;
       const message = error instanceof Error ? error.message : "Camera failed.";
