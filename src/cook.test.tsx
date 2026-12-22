@@ -6,6 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { AuthProvider } from "./auth";
 import type { Recipe } from "./api";
 import { CookPage } from "./pages/CookPage";
+import { UiProvider } from "./ui";
 import { PROGRESS_KEY, TOKEN_KEY } from "./progress";
 import lobster from "../fixtures/mealie/r-lobster-mac-and-cheese.json";
 import sushi from "../fixtures/mealie/r-crispy-rice-sushi-bites.json";
@@ -182,6 +183,32 @@ it("shows command feedback for next, previous, and mark done", async () => {
   expect(donePopup).toHaveAttribute("data-kind", "mark-done");
   expect(screen.getByTestId("command-check")).toHaveTextContent("✓");
   expect(screen.getByLabelText("completed")).toBeInTheDocument();
+});
+
+it("opens the gesture list from the cook view without covering the step buttons", async () => {
+  const user = userEvent.setup();
+  installFetch(wings as Recipe);
+  let open = false;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = () => (
+    <QueryClientProvider client={client}>
+      <AuthProvider>
+        <UiProvider openSettings={() => {}} openCheat={() => { open = true; }}>
+          <MemoryRouter>
+            <CookPage slug="air-fried-chicken-wings" />
+          </MemoryRouter>
+        </UiProvider>
+      </AuthProvider>
+    </QueryClientProvider>
+  );
+  const rendered = render(view());
+  expect(await screen.findByRole("button", { name: "Gestures" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Gestures" }));
+  expect(open).toBe(true);
+  rendered.rerender(view());
+  expect(screen.getByRole("button", { name: "Previous" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Mark done" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next" })).toBeInTheDocument();
 });
 
 it("writes progress to localStorage", async () => {

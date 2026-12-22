@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Route, Routes, useNavigate } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { isMockMode } from "./api";
 import { AuthProvider, useAuth } from "./auth";
 import { CheatSheet } from "./components/CheatSheet";
@@ -21,6 +21,8 @@ function isField(target: EventTarget | null): boolean {
 function Shell() {
   const { loggedIn, token, authFailed } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const onCook = location.pathname.startsWith("/r/");
   const mock = isMockMode();
   const forceSettings = (!token && !mock) || authFailed;
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -60,7 +62,7 @@ function Shell() {
   }
 
   return (
-    <UiProvider openSettings={() => setSettingsOpen(true)}>
+    <UiProvider openSettings={() => setSettingsOpen(true)} openCheat={() => setCheatOpen(true)}>
       {loggedIn ? (
         <Suspense fallback={<p className="page">Loading…</p>}>
           <Routes>
@@ -79,7 +81,7 @@ function Shell() {
       {showSettings ? (
         <SettingsDialog locked={forceSettings} onClose={forceSettings ? undefined : () => setSettingsOpen(false)} />
       ) : cheatOpen ? (
-        <CheatSheet onClose={closeCheat} />
+        <CheatSheet onClose={closeCheat} clearCookActions={onCook} />
       ) : null}
     </UiProvider>
   );

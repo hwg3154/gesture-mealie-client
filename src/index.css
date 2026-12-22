@@ -347,6 +347,17 @@ p { margin: 0.4rem 0; }
   border: 3px solid var(--text);
 }
 
+/* Leave Previous, Mark done, and Next uncovered and clickable on the cook view. */
+.backdrop.above-actions {
+  inset: 0 0 196px 0;
+  align-items: start;
+  padding: 12px 16px;
+}
+
+.backdrop.above-actions .dialog {
+  max-height: calc(100vh - 220px);
+}
+
 .cheat { width: 100%; border-collapse: collapse; margin: 12px 0 16px; }
 .cheat th, .cheat td { text-align: left; padding: 8px 10px 8px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
 

@@ -22,7 +22,7 @@ export function CookRoute() {
 }
 
 export function CookPage({ slug }: { slug: string }) {
-  const { openSettings } = useUi();
+  const { openSettings, openCheat } = useUi();
   const me = useMe();
   const recipeQuery = useRecipe(slug);
   const recipe = recipeQuery.data;
@@ -272,6 +272,9 @@ export function CookPage({ slug }: { slug: string }) {
           </Link>
           <button type="button" onClick={() => (snap.phase === "live" ? stop() : snap.phase === "starting" ? undefined : void start())}>
             {cameraLabel}
+          </button>
+          <button type="button" onClick={openCheat}>
+            Gestures
           </button>
           <button type="button" onClick={openSettings}>
             Settings

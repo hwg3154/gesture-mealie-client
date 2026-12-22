@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Dialog } from "./Dialog";
 
 const ROWS: [string, string, string][] = [
@@ -11,9 +12,14 @@ const ROWS: [string, string, string][] = [
   ["Search", "—", "/ focuses search"],
 ];
 
-export function CheatSheet({ onClose }: { onClose: () => void }) {
+export function CheatSheet({ onClose, clearCookActions = false }: { onClose: () => void; clearCookActions?: boolean }) {
+  useEffect(() => {
+    const dialog = document.querySelector<HTMLElement>("[role=dialog]");
+    if (dialog) dialog.scrollTop = 0;
+  }, []);
+
   return (
-    <Dialog title="Gestures" onClose={onClose}>
+    <Dialog title="Gestures" onClose={onClose} className={clearCookActions ? "above-actions" : undefined}>
       <p>Hold an open palm to arm. Nothing else acts until then. A second open palm, or 12 seconds with no hand, disarms.</p>
       <table className="cheat">
         <thead>

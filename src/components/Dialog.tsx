@@ -7,11 +7,13 @@ export function Dialog({
   children,
   onClose,
   locked = false,
+  className,
 }: {
   title: string;
   children: ReactNode;
   onClose?: () => void;
   locked?: boolean;
+  className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -42,7 +44,7 @@ export function Dialog({
 
   return (
     <div
-      className="backdrop"
+      className={className ? `backdrop ${className}` : "backdrop"}
       onMouseDown={() => {
         if (!locked && onClose) onClose();
       }}
