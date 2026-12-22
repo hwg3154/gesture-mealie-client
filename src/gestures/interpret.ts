@@ -16,6 +16,11 @@ export const THUMB_HORIZONTAL_DEG = 52;
 // Image-horizontal 52° does not describe this clip's L: landmark 2→4 sits near 103–109°.
 // The thumb still has to leave the upright index, to either side, or lie in the horizontal band.
 export const L_THUMB_SEPARATION_DEG = 32;
+// A tucked or barely visible thumb can still score as extended from the tip/IP ratio.
+// It is not a thumbs-up or a sideways thumb unless the tip has cleared the IP away
+// from the wrist and left the fist: above the curled fingers, or past the side of the hand.
+export const THUMB_CLEAR_ABOVE = 0.15;
+export const THUMB_CLEAR_SIDE = 0.2;
 export const MAX_WRIST_SPEED = 0.25;
 export const MAX_TIP_SPEED = 1;
 
@@ -166,6 +171,31 @@ function axisSlack(d: Dir, mode: "up" | "right"): number {
   return clamp01((d.dx - Math.abs(d.dy)) / Math.max(d.dx, 1e-6));
 }
 
+function thumbClearsFist(lm: Landmark[], palm: number): boolean {
+  const ids = [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const index of ids) {
+    minX = Math.min(minX, lm[index].x);
+    maxX = Math.max(maxX, lm[index].x);
+    minY = Math.min(minY, lm[index].y);
+    maxY = Math.max(maxY, lm[index].y);
+  }
+  const scale = Math.max(palm, 1e-4);
+  const above = (minY - lm[4].y) / scale;
+  const below = (lm[4].y - maxY) / scale;
+  const side = lm[4].x < minX ? (minX - lm[4].x) / scale : lm[4].x > maxX ? (lm[4].x - maxX) / scale : 0;
+  // A thumb pointing down has left the fist too. That stays no command, not a pause.
+  return above >= THUMB_CLEAR_ABOVE || below >= THUMB_CLEAR_ABOVE || side >= THUMB_CLEAR_SIDE;
+}
+
+/** Tip has folded back: it is no farther from the wrist than the thumb IP joint. */
+function thumbFoldedTowardWrist(lm: Landmark[]): boolean {
+  return dist2(lm[4], lm[0]) <= dist2(lm[3], lm[0]);
+}
+
 function matchConfidence(parts: number[]): number {
   if (parts.length === 0) return 0;
   return 0.5 + 0.5 * Math.min(...parts.map(clamp01));
@@ -304,12 +334,14 @@ export function classifyLandmarks(lm: Landmark[]): Interpretation {
     ]);
   }
 
-  const thumbOnly =
-    fingers.thumb.extended &&
-    fingers.index.curled &&
-    fingers.middle.curled &&
-    fingers.ring.curled &&
-    fingers.pinky.curled;
+  const fingersCurled =
+    fingers.index.curled && fingers.middle.curled && fingers.ring.curled && fingers.pinky.curled;
+  // Ratio alone marks a tucked thumb as extended. A fist thumb has to clear the
+  // wrist past the IP joint and sit off the curled fingers before it can be
+  // thumbs-up, next, or previous.
+  const thumbOut =
+    fingers.thumb.extended && !thumbFoldedTowardWrist(lm) && thumbClearsFist(lm, palmSize);
+  const thumbOnly = thumbOut && fingersCurled;
   if (thumbOnly && thumbAngleDeg != null) {
     const fingerConf = [
       fingers.thumb.confidence,
@@ -334,7 +366,7 @@ export function classifyLandmarks(lm: Landmark[]): Interpretation {
     }
   }
 
-  if (fingers.thumb.curled && fingers.index.curled && fingers.middle.curled && fingers.ring.curled && fingers.pinky.curled) {
+  if (fingersCurled && !thumbOut) {
     return done("pause", [
       fingers.thumb.confidence,
       fingers.index.confidence,

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { angleDelta, horizontalBand, palmSizeOf, readFrame, THUMB_BAND_DEG, THUMB_HORIZONTAL_DEG } from "./interpret";
 import {
   closedFist,
+  fistThumbBarelyUp,
+  fistThumbFoldedSideways,
   makeHand,
   markDone,
   nextStep,
@@ -99,6 +101,24 @@ describe("geometric classifier", () => {
   it("reads a tucked fist as pause and a thumb stuck out as a step change", () => {
     expect(gestureOf(closedFist()).gesture).toBe("pause");
     expect(gestureOf(nextStep()).gesture).not.toBe("pause");
+  });
+
+  it("classifies a curled-thumb fist as pause, not thumbs-up or previous", () => {
+    const sideways = gestureOf(fistThumbFoldedSideways());
+    expect(sideways.fingers.thumb).toBe(true);
+    expect(sideways.gesture).toBe("pause");
+    expect(sideways.gesture).not.toBe("previous");
+    expect(sideways.gesture).not.toBe("thumbs-up");
+
+    const barelyUp = gestureOf(fistThumbBarelyUp());
+    expect(barelyUp.fingers.thumb).toBe(true);
+    expect(barelyUp.gesture).toBe("pause");
+    expect(barelyUp.gesture).not.toBe("thumbs-up");
+    expect(barelyUp.gesture).not.toBe("previous");
+
+    expect(gestureOf(previousStep()).gesture).toBe("previous");
+    expect(gestureOf(thumbsUp()).gesture).toBe("thumbs-up");
+    expect(gestureOf(nextStep()).gesture).toBe("next");
   });
 
   it("ignores a tiny palm, a left hand, and two similar hands", () => {

@@ -127,57 +127,96 @@ export function markDone(): RawHand {
   });
 }
 
+function stickThumbOut(hand: RawHand): RawHand {
+  const lm = hand.landmarks;
+  const dx = lm[4].x - lm[2].x;
+  const dy = lm[4].y - lm[2].y;
+  const length = Math.hypot(dx, dy) || 1;
+  const palm = Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y);
+  const extra = palm * 0.55;
+  lm[3] = { x: lm[3].x + (dx / length) * extra * 0.45, y: lm[3].y + (dy / length) * extra * 0.45, z: 0 };
+  lm[4] = { x: lm[4].x + (dx / length) * extra, y: lm[4].y + (dy / length) * extra, z: 0 };
+  return hand;
+}
+
 export function nextStep(): RawHand {
-  return makeHand({
-    facing: "back",
-    fingers: {
-      thumb: ext(LEFT),
-      index: curl(),
-      middle: curl(),
-      ring: curl(),
-      pinky: curl(),
-    },
-  });
+  return stickThumbOut(
+    makeHand({
+      facing: "back",
+      fingers: {
+        thumb: ext(LEFT),
+        index: curl(),
+        middle: curl(),
+        ring: curl(),
+        pinky: curl(),
+      },
+    }),
+  );
 }
 
 export function previousStep(): RawHand {
-  return makeHand({
-    facing: "palm",
-    fingers: {
-      thumb: ext(RIGHT),
-      index: curl(),
-      middle: curl(),
-      ring: curl(),
-      pinky: curl(),
-    },
-  });
+  return stickThumbOut(
+    makeHand({
+      facing: "palm",
+      fingers: {
+        thumb: ext(RIGHT),
+        index: curl(),
+        middle: curl(),
+        ring: curl(),
+        pinky: curl(),
+      },
+    }),
+  );
 }
 
 export function thumbsUp(): RawHand {
-  return makeHand({
-    facing: "palm",
-    fingers: {
-      thumb: ext(UP),
-      index: curl(),
-      middle: curl(),
-      ring: curl(),
-      pinky: curl(),
-    },
-  });
+  return stickThumbOut(
+    makeHand({
+      facing: "palm",
+      fingers: {
+        thumb: ext(UP),
+        index: curl(),
+        middle: curl(),
+        ring: curl(),
+        pinky: curl(),
+      },
+    }),
+  );
 }
 
 export function thumbAt(angleDeg: number): RawHand {
   const rad = (angleDeg * Math.PI) / 180;
-  return makeHand({
-    facing: "palm",
-    fingers: {
-      thumb: ext([Math.cos(rad), -Math.sin(rad)]),
-      index: curl(),
-      middle: curl(),
-      ring: curl(),
-      pinky: curl(),
-    },
-  });
+  return stickThumbOut(
+    makeHand({
+      facing: "palm",
+      fingers: {
+        thumb: ext([Math.cos(rad), -Math.sin(rad)]),
+        index: curl(),
+        middle: curl(),
+        ring: curl(),
+        pinky: curl(),
+      },
+    }),
+  );
+}
+
+function fistWithThumb(tip: [number, number], ip: [number, number]): RawHand {
+  const hand = closedFist();
+  const palm = Math.hypot(hand.landmarks[0].x - hand.landmarks[9].x, hand.landmarks[0].y - hand.landmarks[9].y);
+  const mcp = hand.landmarks[2];
+  hand.landmarks[3] = { x: mcp.x + ip[0] * palm, y: mcp.y + ip[1] * palm, z: 0 };
+  hand.landmarks[4] = { x: mcp.x + tip[0] * palm, y: mcp.y + tip[1] * palm, z: 0 };
+  return hand;
+}
+
+/** Palm-facing fist whose thumb tip folds back toward the wrist, camera-right of the MCP. */
+export function fistThumbFoldedSideways(): RawHand {
+  return fistWithThumb([0.55, 0.05], [0.28, 0.02]);
+}
+
+/** Palm-facing fist whose thumb tip is only barely above the fist, angle near vertical. */
+export function fistThumbBarelyUp(): RawHand {
+  return fistWithThumb([0.08, -0.42], [0.04, -0.22]);
 }
 
 export function closedFist(): RawHand {
