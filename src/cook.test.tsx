@@ -156,6 +156,34 @@ it("skips a section header and highlights a referenced ingredient", async () => 
   expect(screen.getByText("In this step")).toBeInTheDocument();
 });
 
+it("shows command feedback for next, previous, and mark done", async () => {
+  const user = userEvent.setup();
+  installFetch(wings as Recipe);
+  renderCook("air-fried-chicken-wings");
+  expect(await screen.findByTestId("step-position")).toHaveTextContent("Step 1 of 4");
+  expect(screen.getByTestId("hold-bar-fill")).toHaveStyle({ width: "0%" });
+  expect(screen.getByRole("button", { name: "Next" })).toBeInTheDocument();
+  expect(screen.getByTestId("gesture-label")).toHaveTextContent("No hand");
+
+  await user.click(screen.getByRole("button", { name: "Next" }));
+  const nextPopup = screen.getByTestId("command-popup");
+  expect(nextPopup).toHaveAttribute("data-kind", "next");
+  expect(nextPopup).toHaveTextContent("Next step");
+  expect(screen.getByTestId("command-next-arrows")).toBeInTheDocument();
+
+  await user.keyboard("p");
+  const prevPopup = screen.getByTestId("command-popup");
+  expect(prevPopup).toHaveAttribute("data-kind", "previous");
+  expect(prevPopup).toHaveTextContent("Previous step");
+  expect(screen.getByTestId("command-prev-arrows")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Mark done" }));
+  const donePopup = screen.getByTestId("command-popup");
+  expect(donePopup).toHaveAttribute("data-kind", "mark-done");
+  expect(screen.getByTestId("command-check")).toHaveTextContent("✓");
+  expect(screen.getByLabelText("completed")).toBeInTheDocument();
+});
+
 it("writes progress to localStorage", async () => {
   const user = userEvent.setup();
   const recipe = wings as Recipe;

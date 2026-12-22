@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useCamera } from "../camera/useCamera";
 import { CameraStrip } from "../components/CameraStrip";
+import { CommandPopup, HoldBar, type CommandFlash, type CommandKind } from "../components/CommandFeedback";
 import { cookReducer, emptyCook } from "../cook/reducer";
 import { applyScroll, pickScrollTarget } from "../scroll";
 import { clearProgress, loadProgress, reconcileProgress, saveProgress } from "../progress";
@@ -27,6 +28,8 @@ export function CookPage({ slug }: { slug: string }) {
   const recipe = recipeQuery.data;
   const [state, dispatch] = useReducer(cookReducer, emptyCook);
   const [ready, setReady] = useState(false);
+  const [flash, setFlash] = useState<CommandFlash | null>(null);
+  const flashId = useRef(0);
   const stepRef = useRef<HTMLDivElement>(null);
   const ingRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -43,6 +46,11 @@ export function CookPage({ slug }: { slug: string }) {
     window.setTimeout(() => {
       node.textContent = message;
     }, 20);
+  };
+
+  const showCommand = (kind: CommandKind, label: string) => {
+    flashId.current += 1;
+    setFlash({ id: flashId.current, kind, label });
   };
 
   const scrollBy = (direction: "up" | "down") => {
@@ -66,14 +74,17 @@ export function CookPage({ slug }: { slug: string }) {
     if (event.type === "next") {
       dispatch({ type: "next", count: recipe.recipeInstructions.length });
       announce("Next step");
+      if (current.stepIndex < recipe.recipeInstructions.length - 1) showCommand("next", "Next step");
     }
     if (event.type === "previous") {
       dispatch({ type: "prev" });
       announce("Previous step");
+      if (current.stepIndex > 0) showCommand("previous", "Previous step");
     }
     if (event.type === "mark-done" && step && !current.completedStepIds.includes(id)) {
       dispatch({ type: "mark-done", id });
       announce(`Step ${current.stepIndex + 1} marked done`);
+      showCommand("mark-done", "Mark done");
     }
     if (event.type === "check-ingredient") {
       const ingredients = recipe.recipeIngredient.map((item) => ({
@@ -85,6 +96,7 @@ export function CookPage({ slug }: { slug: string }) {
       if (next) {
         dispatch({ type: "check-next", ingredients });
         announce(`Checked ${next.name}`);
+        showCommand("check-ingredient", `Checked ${next.name}`);
       }
     }
     if (event.type === "scroll") {
@@ -93,6 +105,7 @@ export function CookPage({ slug }: { slug: string }) {
       if (now - lastScrollAnnounce.current > 900) {
         lastScrollAnnounce.current = now;
         announce(event.direction === "up" ? "Scrolled up" : "Scrolled down");
+        showCommand(event.direction === "up" ? "scroll-up" : "scroll-down", event.direction === "up" ? "Scrolled up" : "Scrolled down");
       }
     }
   };
@@ -163,9 +176,11 @@ export function CookPage({ slug }: { slug: string }) {
       const count = recipe?.recipeInstructions.length ?? 0;
       if (event.key === "n" || event.key === "N" || event.key === "ArrowRight") {
         event.preventDefault();
+        if (stateRef.current.stepIndex < count - 1) showCommand("next", "Next step");
         dispatch({ type: "next", count });
       } else if (event.key === "p" || event.key === "P" || event.key === "ArrowLeft") {
         event.preventDefault();
+        if (stateRef.current.stepIndex > 0) showCommand("previous", "Previous step");
         dispatch({ type: "prev" });
       } else if (event.key === "c" || event.key === "C") {
         event.preventDefault();
@@ -204,11 +219,15 @@ export function CookPage({ slug }: { slug: string }) {
       const current = stateRef.current;
       const step = recipe.recipeInstructions[current.stepIndex];
       if (!step) return;
-      dispatch({ type: "toggle-step", id: stepId(step, current.stepIndex) });
+      const id = stepId(step, current.stepIndex);
+      if (!current.completedStepIds.includes(id)) showCommand("mark-done", "Mark done");
+      dispatch({ type: "toggle-step", id });
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [recipe, start, stop]);
+
+  const clearFlash = () => setFlash(null);
 
   if (!slug) return <p>Missing recipe.</p>;
   if (recipeQuery.isLoading || me.isLoading) return <p>Loading recipe…</p>;
@@ -234,6 +253,8 @@ export function CookPage({ slug }: { slug: string }) {
 
   return (
     <main className="page cook">
+      <HoldBar progress={snap.phase === "live" ? snap.hold : 0} />
+      <CommandPopup flash={flash} onDone={clearFlash} />
       <div className="sr-only" aria-live="polite" ref={liveRef} />
       <header className="topbar">
         <div>
@@ -330,13 +351,34 @@ export function CookPage({ slug }: { slug: string }) {
             </div>
           )}
           <div className="step-actions" data-testid="step-actions">
-            <button type="button" onClick={() => dispatch({ type: "prev" })}>
+            <button
+              type="button"
+              onClick={() => {
+                if (index > 0) showCommand("previous", "Previous step");
+                dispatch({ type: "prev" });
+              }}
+            >
               Previous
             </button>
-            <button type="button" data-action="mark" aria-pressed={done} onClick={() => step && dispatch({ type: "toggle-step", id: stepId(step, index) })}>
+            <button
+              type="button"
+              data-action="mark"
+              aria-pressed={done}
+              onClick={() => {
+                if (!step) return;
+                if (!done) showCommand("mark-done", "Mark done");
+                dispatch({ type: "toggle-step", id: stepId(step, index) });
+              }}
+            >
               Mark done
             </button>
-            <button type="button" onClick={() => dispatch({ type: "next", count: steps.length })}>
+            <button
+              type="button"
+              onClick={() => {
+                if (index < steps.length - 1) showCommand("next", "Next step");
+                dispatch({ type: "next", count: steps.length });
+              }}
+            >
               Next
             </button>
           </div>
