@@ -18,6 +18,10 @@ function taskCanvas(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = 1;
   canvas.height = 1;
+  // Safari can drop the WebGL context, or upload a blank frame, when the task canvas is not in the document.
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.style.cssText = "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
+  document.body.appendChild(canvas);
   return canvas;
 }
 

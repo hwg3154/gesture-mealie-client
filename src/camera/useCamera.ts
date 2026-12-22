@@ -147,9 +147,21 @@ export function useCamera(
         }
       };
 
-      let sawFrame = false;
       let polling = false;
       let busy = false;
+      let lastDelivered = performance.now();
+      const frameCanvas = document.createElement("canvas");
+      const frameCtx = frameCanvas.getContext("2d");
+      const videoFrame = () => {
+        if (!frameCtx || video.videoWidth < 1 || video.videoHeight < 1) return null;
+        if (frameCanvas.width !== video.videoWidth || frameCanvas.height !== video.videoHeight) {
+          frameCanvas.width = video.videoWidth;
+          frameCanvas.height = video.videoHeight;
+        }
+        // Safari's WebGL upload of a video element can be blank even while the preview is live.
+        frameCtx.drawImage(video, 0, 0, frameCanvas.width, frameCanvas.height);
+        return frameCanvas;
+      };
       const schedule = () => {
         if (my !== generation.current || polling) return;
         if (typeof video.requestVideoFrameCallback === "function") {
@@ -158,13 +170,15 @@ export function useCamera(
           window.setTimeout(() => onFrame(), 80);
         }
       };
-      const onFrame = async (metadata?: VideoFrameCallbackMetadata) => {
+      const onFrame = async (_metadata?: VideoFrameCallbackMetadata) => {
           if (my !== generation.current || busy) return;
           busy = true;
           let stop = false;
           try {
-          sawFrame = true;
-          const mediaMs = (metadata?.mediaTime ?? video.currentTime) * 1000;
+          lastDelivered = performance.now();
+          // Safari's requestVideoFrameCallback mediaTime can stall or jump backward.
+          // The hold clock has to follow real time, or the bar stays on the first label.
+          const mediaMs = performance.now();
           const now = performance.now();
           // Track on every delivered frame so the landmarker follows the hand between
           // decisions. The hold clock still steps on the 80/125ms budget below.
@@ -172,8 +186,10 @@ export function useCamera(
             modelClock = Math.max(modelClock + 1, now);
             const started = performance.now();
             let result;
+            const frame = videoFrame();
+            if (!frame) return;
             try {
-              result = landmarker.detectForVideo(video, modelClock);
+              result = landmarker.detectForVideo(frame, modelClock);
             } catch (error) {
               if (usingCpu) throw error;
               usingCpu = true;
@@ -184,7 +200,7 @@ export function useCamera(
               }
               landmarker = await useCpuLandmarker();
               modelClock = Math.max(modelClock + 1, performance.now());
-              result = landmarker.detectForVideo(video, modelClock);
+              result = landmarker.detectForVideo(frame, modelClock);
             }
             const elapsed = performance.now() - started;
               if (elapsed > 50) {
@@ -263,17 +279,14 @@ export function useCamera(
           }
       };
       schedule();
-      window.setTimeout(() => {
-        if (my !== generation.current || sawFrame) return;
-        // The preview can be live while requestVideoFrameCallback never fires.
-        polling = true;
-        const poll = () => {
-          if (my !== generation.current) return;
-          onFrame();
-          window.setTimeout(poll, 80);
-        };
-        poll();
-      }, 500);
+      const watchdog = window.setInterval(() => {
+        if (my !== generation.current) {
+          window.clearInterval(watchdog);
+          return;
+        }
+        // Safari can deliver one video frame callback and then stop. Keep reading the preview.
+        if (!busy && performance.now() - lastDelivered > 250) void onFrame();
+      }, 100);
     } catch (error) {
       if (my !== generation.current) return;
       const message = error instanceof Error ? error.message : "Camera failed.";
