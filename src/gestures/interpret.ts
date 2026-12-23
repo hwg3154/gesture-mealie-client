@@ -236,7 +236,6 @@ export function classifyLandmarks(lm: Landmark[]): Interpretation {
   };
   const indexDir = direction(lm[5], lm[8]);
   const middleDir = direction(lm[9], lm[12]);
-  const pinkyDir = direction(lm[17], lm[20]);
   const thumbDir = direction(lm[2], lm[4]);
   const thumbAngleDeg = thumbDir.length >= 0.02 ? vectorAngleDeg(thumbDir) : null;
   const facing = palmFacing(lm);
@@ -257,24 +256,22 @@ export function classifyLandmarks(lm: Landmark[]): Interpretation {
     ...base,
   });
 
-  const fan = angleBetween(indexDir, pinkyDir);
   // Fingers have to point up. The clip's flat hand under the chin extends every finger
-  // horizontally; that must not arm or disarm.
+  // horizontally; that must not arm or disarm. A palm facing the camera can hold the
+  // fingers nearly parallel, so the old 18° index-to-pinky fan rejected a normal open palm.
   if (
     fingers.index.extended &&
     fingers.middle.extended &&
     fingers.ring.extended &&
     fingers.pinky.extended &&
     pointsUp(indexDir) &&
-    pointsUp(middleDir) &&
-    fan >= 18
+    pointsUp(middleDir)
   ) {
     return done("open-palm", [
       fingers.index.confidence,
       fingers.middle.confidence,
       fingers.ring.confidence,
       fingers.pinky.confidence,
-      clamp01((fan - 18) / 20),
     ]);
   }
 

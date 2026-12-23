@@ -88,6 +88,41 @@ describe("geometric classifier", () => {
     expect(gestureOf(openPalm()).gesture).toBe("open-palm");
   });
 
+  it("reads the screenshot palm as open-palm even though the fingers are nearly parallel", () => {
+    // Landmarks from Harrison's open-palm screenshot, unmirrored to match the camera frame.
+    const landmarks = [
+      [0.185, 1.04, 0],
+      [0.2852, 0.9604, -0.0329],
+      [0.3594, 0.8289, -0.0373],
+      [0.3993, 0.6936, -0.041],
+      [0.4413, 0.6065, -0.0448],
+      [0.2978, 0.6293, 0.0007],
+      [0.3161, 0.4647, -0.0148],
+      [0.3194, 0.3721, -0.0342],
+      [0.3225, 0.2889, -0.0505],
+      [0.236, 0.6162, -0.0006],
+      [0.2454, 0.4372, -0.0126],
+      [0.2507, 0.3316, -0.0349],
+      [0.2549, 0.2422, -0.0543],
+      [0.1773, 0.6392, -0.0081],
+      [0.1782, 0.4719, -0.0242],
+      [0.183, 0.3753, -0.0422],
+      [0.1897, 0.2913, -0.0566],
+      [0.12, 0.6889, -0.0197],
+      [0.1087, 0.5648, -0.0373],
+      [0.1063, 0.4865, -0.0471],
+      [0.1087, 0.4122, -0.0544],
+    ].map(([x, y, z]) => ({ x, y, z }));
+    const read = readFrame([{ landmarks, handedness: "Right", score: 0.98 }]);
+    expect(read.kind).toBe("pose");
+    if (read.kind !== "pose") throw new Error("expected a pose");
+    expect(read.pose.fingers.index).toBe(true);
+    expect(read.pose.fingers.middle).toBe(true);
+    expect(read.pose.fingers.ring).toBe(true);
+    expect(read.pose.fingers.pinky).toBe(true);
+    expect(read.pose.gesture).toBe("open-palm");
+  });
+
   it("checks an ingredient at 80 degrees and ignores the empty band at 58 degrees", () => {
     expect(gestureOf(thumbsUp()).gesture).toBe("thumbs-up");
     expect(gestureOf(thumbAt(80)).gesture).toBe("thumbs-up");
