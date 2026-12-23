@@ -1,0 +1,61 @@
+# Cloudflare Access on cook.harrisongrant.org is the primary gate.
+# This GET allowlist is defense in depth. The container has no Mealie token.
+# Do not put a bare types {} under /mediapipe/: it replaces the mime map
+# and breaks the .js wasm loader. mime.types already maps .wasm.
+server {
+  listen 80;
+  server_tokens off;
+  root /usr/share/nginx/html;
+
+  location = /api/users/self {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  location = /api/recipes {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  location ~ ^/api/recipes/(suggestions|exports|timeline|bulk-actions|create|shared|test-scrape-url)(/|$) {
+    include /etc/nginx/snippets/security-headers.conf;
+    return 404;
+  }
+
+  location ~ ^/api/recipes/[^/]+$ {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  location ~ "^/api/media/recipes/[0-9a-fA-F-]{36}/images/(original|min-original|tiny-original)\\.webp$" {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  location ~ "^/api/media/recipes/[0-9a-fA-F-]{36}/assets/[^/]+$" {
+    limit_except GET { deny all; }
+    proxy_pass ${MEALIE_UPSTREAM};
+    include /etc/nginx/snippets/mealie-proxy.conf;
+  }
+
+  location /api/ {
+    include /etc/nginx/snippets/security-headers.conf;
+    return 404;
+  }
+
+  location /mediapipe/ {
+    try_files $uri =404;
+    include /etc/nginx/snippets/security-headers.conf;
+    add_header Cache-Control "public, max-age=31536000, immutable" always;
+  }
+
+  location / {
+    try_files $uri $uri/ /index.html;
+    include /etc/nginx/snippets/security-headers.conf;
+    add_header Cache-Control "no-cache" always;
+  }
+}

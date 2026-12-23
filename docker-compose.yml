@@ -1,0 +1,13 @@
+# One container. Cloudflare Access on cook.harrisongrant.org is the login
+# gate; this proxy's GET allowlist is defense in depth. No database.
+# MEALIE_UPSTREAM is Mealie's LAN address, for example http://192.168.1.20:9000.
+# Do not point it at https://yum.harrisongrant.org.
+services:
+  cook:
+    build: .
+    restart: unless-stopped
+    mem_limit: 32m
+    environment:
+      MEALIE_UPSTREAM: ${MEALIE_UPSTREAM:-http://127.0.0.1:9000}
+    ports:
+      - "8080:80"
